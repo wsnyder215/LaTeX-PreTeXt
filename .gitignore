@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Environments
+.venv/
+venv/
+ENV/
+.env
+uv.lock
+
+# Logs / outputs
+logs/
+*.log
+
+# OS / editor
+.DS_Store
+.vscode/
+
+# Generated workflow visualizations (keep workflow_before.png and workflow_after.png for submission)
+workflow.png

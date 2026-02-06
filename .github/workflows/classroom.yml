@@ -1,0 +1,112 @@
+name: Autograding Tests
+'on':
+- push
+- repository_dispatch
+permissions:
+  checks: write
+  actions: read
+  contents: read
+jobs:
+  run-autograding-tests:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-classroom[bot]'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -e .
+
+    - name: Starter tests
+      id: starter-tests
+      uses: classroom-resources/autograding-command-grader@v1
+      with:
+        test-name: Starter tests
+        setup-command: ''
+        command: pytest tests/test_paper_starter.py tests/test_smoke.py -v
+        timeout: 120
+        max-score: 20
+
+    - name: Full tests (Activity 1)
+      id: full-tests
+      uses: classroom-resources/autograding-command-grader@v1
+      with:
+        test-name: Full tests (Activity 1)
+        setup-command: ''
+        command: pytest tests/test_paper_full.py -v
+        timeout: 120
+        max-score: 40
+
+    - name: Documentation complete
+      id: documentation-complete
+      uses: classroom-resources/autograding-command-grader@v1
+      with:
+        test-name: Documentation complete
+        setup-command: ''
+        command: python tests/verify_submission.py
+        timeout: 10
+        max-score: 20
+
+    - name: DOI input support
+      id: doi-support
+      uses: classroom-resources/autograding-command-grader@v1
+      with:
+        test-name: DOI input support
+        setup-command: ''
+        command: |
+          python -c "
+          from pathlib import Path
+          code = Path('ai_in_loop/nodes.py').read_text()
+          # Check that DOI parsing is implemented (not commented)
+          assert 'extract_doi(query_url)' in code, 'DOI parsing not implemented'
+          # Make sure it's not still commented out
+          lines = code.split('\n')
+          for i, line in enumerate(lines):
+              if 'extract_doi(query_url)' in line:
+                  assert not line.strip().startswith('#'), f'DOI parsing still commented on line {i+1}'
+          print('DOI input support implemented')
+          "
+        timeout: 10
+        max-score: 10
+
+    - name: Fulltext routing function
+      id: fulltext-routing
+      uses: classroom-resources/autograding-command-grader@v1
+      with:
+        test-name: Fulltext routing function
+        setup-command: ''
+        command: |
+          python -c "
+          from ai_in_loop.nodes import route_by_fulltext
+          # Test with URL - should route to fetch_full_text
+          result1 = route_by_fulltext({'full_text_url': 'https://example.com/paper.pdf', 'query_url': 'test', 'warnings': []})
+          assert result1 == 'fetch_full_text', f'Expected fetch_full_text, got {result1}'
+          # Test without URL, no metadata - should route to partial_result_warning
+          result2 = route_by_fulltext({'full_text_url': None, 'metadata': None, 'query_url': 'test', 'warnings': []})
+          assert result2 == 'partial_result_warning', f'Expected partial_result_warning, got {result2}'
+          # Test without URL, has metadata - should route to format_citation_only
+          result3 = route_by_fulltext({'full_text_url': None, 'metadata': {'title': 'Test'}, 'query_url': 'test', 'warnings': []})
+          assert result3 == 'format_citation_only', f'Expected format_citation_only, got {result3}'
+          print('Fulltext routing function works correctly')
+          "
+        timeout: 10
+        max-score: 10
+
+    - name: Autograding Reporter
+      uses: classroom-resources/autograding-grading-reporter@v1
+      env:
+        STARTER-TESTS_RESULTS: "${{steps.starter-tests.outputs.result}}"
+        FULL-TESTS_RESULTS: "${{steps.full-tests.outputs.result}}"
+        DOCUMENTATION-COMPLETE_RESULTS: "${{steps.documentation-complete.outputs.result}}"
+        DOI-SUPPORT_RESULTS: "${{steps.doi-support.outputs.result}}"
+        FULLTEXT-ROUTING_RESULTS: "${{steps.fulltext-routing.outputs.result}}"
+      with:
+        runners: starter-tests,full-tests,documentation-complete,doi-support,fulltext-routing
