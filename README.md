@@ -1,3 +1,4 @@
+[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/hslUktTh)
 # AI-in-the-Loop - A7: Paper Analyzer Workflow
 
 This assignment builds a paper analyzer using LangGraph that fetches paper metadata from academic APIs, finds full text when available, and generates summaries using an LLM.
