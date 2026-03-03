@@ -43,12 +43,12 @@ def analyze(
         help="Show detailed progress information",
     ),
     # ACTIVITY 1: Add --output/-o option here
-    # output: Optional[str] = typer.Option(
-    #     None,
-    #     "--output",
-    #     "-o",
-    #     help="Write output to file instead of stdout",
-    # ),
+    output: Optional[str] = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Write output to file instead of stdout",
+    ),
 ) -> None:
     """Analyze an academic paper from an arXiv URL or DOI.
 
@@ -88,13 +88,13 @@ def analyze(
         raise typer.Exit(code=1)
 
     # ACTIVITY 1: Add file output support here
-    # if output:
-    #     output_path = Path(output)
-    #     output_path.write_text(output_text, encoding="utf-8")
-    #     if verbose:
-    #         console.print(f"[green]Output written to: {output_path}[/green]")
-    # else:
-    #     console.print(output_text)
+    if output:
+        output_path = Path(output)
+        output_path.write_text(output_text, encoding="utf-8")
+        if verbose:
+            console.print(f"[green]Output written to: {output_path}[/green]")
+    else:
+        console.print(output_text)
 
     console.print(output_text)
 

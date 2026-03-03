@@ -141,27 +141,27 @@ Compare this with `workflow_before.png` from Step 0 to see how the graph changed
 
 ### What state fields did you add?
 
-REPLACE_ME
+I added both an input_type field and a full_text_url field. 
 
 ### How does your find_full_text discover open access URLs?
 
-REPLACE_ME
+Once it gets the DOI from either the doi link or provided metadata, it queries Unpaywall (through the fetch_unpaywall(doi)["oa_url"]) function call
 
 ### How do your routing functions decide which path to take?
 
-REPLACE_ME
+These details can be seen primarily in route_by_fulltext() and rout_no_fulltext() functions- the ...by_fulltext one is called first, and calls the "full_text_url" key on the state to see if such a url exists. if it does, the text is fetched through the fetch_full_text() function. Otherwise, route_no_fulltext() checks it further to see if at least meta data exists and includes a title. If so, it routes to format_citation_only(). Otherwise, it routes to partial_result_warning(). 
 
 ### What nodes and edges did you add to the graph? How does it differ from the starter workflow?
 
-REPLACE_ME
+I added a find_full_text node, a partial_result_warning node, and a format_citation_only node. For edges, there are now edges from summarize to end, from format_citation_only to end, from partial_result_warning to end, and from fetch_metadata_apis to find_full_text. Thus, the main difference from the starter workflow is in the more nuanced error handling when the text is unable to be retrieved. In the new version, 3 different cases are tackled, in contrast with the first one.
 
 ### How did your final visualization compare to your hand-drawn diagram?
 
-REPLACE_ME
+They were the same, except that I did not think to include the old nodes that are no longer attached to anything (I have not deleted them, so they still exist) in my hand-drawn diagram.
 
 ### Did you encounter any issues? How did you resolve them?
 
-REPLACE_ME
+Not so far, surprisingly. I did initially implement the three branched routing system at the end differently in the tree by having each route be called separately, but read the instructions a little more carefully and saw that the first routing function should probably call the second one when needed instead.
 
 ---
 
@@ -179,4 +179,74 @@ pytest tests/test_paper_full.py -v
 
 ### Test Results
 
-REPLACE_ME
+(.venv) wsnyder_93@Wyatt:~/projects/math395/a7-workflows-cli-wsnyder215$ pytest tests/test_paper_starter.py -v
+============================================================================================================================ test session starts =============================================================================================================================
+platform linux -- Python 3.13.11, pytest-8.4.2, pluggy-1.6.0 -- /home/wsnyder_93/projects/math395/a7-workflows-cli-wsnyder215/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/wsnyder_93/projects/math395/a7-workflows-cli-wsnyder215
+configfile: pyproject.toml
+plugins: langsmith-0.7.7, anyio-4.12.1
+collected 30 items                                                                                                                                                                                                                                                           
+
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_from_abs_url PASSED                                                                                                                                                                               [  3%]
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_from_pdf_url PASSED                                                                                                                                                                               [  6%]
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_with_version PASSED                                                                                                                                                                               [ 10%]
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_bare PASSED                                                                                                                                                                                       [ 13%]
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_old_format PASSED                                                                                                                                                                                 [ 16%]
+tests/test_paper_starter.py::TestArXivParsing::test_extract_arxiv_id_invalid PASSED                                                                                                                                                                                    [ 20%]
+tests/test_paper_starter.py::TestDOIParsing::test_extract_doi_from_doi_org_url PASSED                                                                                                                                                                                  [ 23%]
+tests/test_paper_starter.py::TestDOIParsing::test_extract_doi_from_dx_doi_org_url PASSED                                                                                                                                                                               [ 26%]
+tests/test_paper_starter.py::TestDOIParsing::test_extract_doi_bare PASSED                                                                                                                                                                                              [ 30%]
+tests/test_paper_starter.py::TestDOIParsing::test_extract_doi_invalid PASSED                                                                                                                                                                                           [ 33%]
+tests/test_paper_starter.py::TestParseInputNode::test_parse_arxiv_url PASSED                                                                                                                                                                                           [ 36%]
+tests/test_paper_starter.py::TestParseInputNode::test_parse_invalid_url PASSED                                                                                                                                                                                         [ 40%]
+tests/test_paper_starter.py::TestFetchMetadataNode::test_fetch_metadata_no_identifier PASSED                                                                                                                                                                           [ 43%]
+tests/test_paper_starter.py::TestFetchMetadataNode::test_fetch_metadata_with_arxiv PASSED                                                                                                                                                                              [ 46%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_arxiv_semantic_scholar_succeeds PASSED                                                                                                                                                                        [ 50%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_arxiv_fallback_to_arxiv_api PASSED                                                                                                                                                                            [ 53%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_arxiv_all_apis_fail PASSED                                                                                                                                                                                    [ 56%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_doi_semantic_scholar_succeeds PASSED                                                                                                                                                                          [ 60%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_doi_fallback_to_crossref PASSED                                                                                                                                                                               [ 63%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_doi_all_apis_fail PASSED                                                                                                                                                                                      [ 66%]
+tests/test_paper_starter.py::TestMetadataFallbacks::test_crossref_partial_data_preserves_ss_fields PASSED                                                                                                                                                              [ 70%]
+tests/test_paper_starter.py::TestRouteByMetadata::test_route_with_metadata PASSED                                                                                                                                                                                      [ 73%]
+tests/test_paper_starter.py::TestRouteByMetadata::test_route_without_metadata PASSED                                                                                                                                                                                   [ 76%]
+tests/test_paper_starter.py::TestRouteByMetadata::test_route_with_empty_metadata PASSED                                                                                                                                                                                [ 80%]
+tests/test_paper_starter.py::TestOutputFormatting::test_format_json_basic PASSED                                                                                                                                                                                       [ 83%]
+tests/test_paper_starter.py::TestOutputFormatting::test_format_markdown_basic PASSED                                                                                                                                                                                   [ 86%]
+tests/test_paper_starter.py::TestWorkflowExecution::test_full_workflow_arxiv PASSED                                                                                                                                                                                    [ 90%]
+tests/test_paper_starter.py::TestCLI::test_cli_help PASSED                                                                                                                                                                                                             [ 93%]
+tests/test_paper_starter.py::TestCLI::test_analyze_command_exists PASSED                                                                                                                                                                                               [ 96%]
+tests/test_paper_starter.py::TestCLI::test_analyze_with_mock PASSED                                                                                                                                                                                                    [100%]
+
+============================================================================================================================= 30 passed in 2.19s =============================================================================================================================
+(.venv) wsnyder_93@Wyatt:~/projects/math395/a7-workflows-cli-wsnyder215$ pytest tests/test_paper_full.py -v
+============================================================================================================================ test session starts =============================================================================================================================
+platform linux -- Python 3.13.11, pytest-8.4.2, pluggy-1.6.0 -- /home/wsnyder_93/projects/math395/a7-workflows-cli-wsnyder215/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/wsnyder_93/projects/math395/a7-workflows-cli-wsnyder215
+configfile: pyproject.toml
+plugins: langsmith-0.7.7, anyio-4.12.1
+collected 18 items                                                                                                                                                                                                                                                           
+
+tests/test_paper_full.py::TestDOIInputParsing::test_parse_doi_url PASSED                                                                                                                                                                                               [  5%]
+tests/test_paper_full.py::TestDOIInputParsing::test_parse_bare_doi PASSED                                                                                                                                                                                              [ 11%]
+tests/test_paper_full.py::TestDOIInputParsing::test_parse_arxiv_sets_input_type PASSED                                                                                                                                                                                 [ 16%]
+tests/test_paper_full.py::TestStateFields::test_input_type_field_exists PASSED                                                                                                                                                                                         [ 22%]
+tests/test_paper_full.py::TestStateFields::test_full_text_url_field_exists PASSED                                                                                                                                                                                      [ 27%]
+tests/test_paper_full.py::TestFindFullTextNode::test_find_full_text_with_unpaywall PASSED                                                                                                                                                                              [ 33%]
+tests/test_paper_full.py::TestFindFullTextNode::test_find_full_text_fallback_to_arxiv PASSED                                                                                                                                                                           [ 38%]
+tests/test_paper_full.py::TestRouteByFulltext::test_route_by_fulltext_signature PASSED                                                                                                                                                                                 [ 44%]
+tests/test_paper_full.py::TestRouteByFulltext::test_route_by_fulltext_with_url PASSED                                                                                                                                                                                  [ 50%]
+tests/test_paper_full.py::TestRouteByFulltext::test_route_by_fulltext_without_url_has_metadata PASSED                                                                                                                                                                  [ 55%]
+tests/test_paper_full.py::TestRouteByFulltext::test_route_by_fulltext_without_url_no_metadata PASSED                                                                                                                                                                   [ 61%]
+tests/test_paper_full.py::TestBranchNodes::test_format_citation_only PASSED                                                                                                                                                                                            [ 66%]
+tests/test_paper_full.py::TestBranchNodes::test_partial_result_warning PASSED                                                                                                                                                                                          [ 72%]
+tests/test_paper_full.py::TestCLIOutputFlag::test_output_flag_exists PASSED                                                                                                                                                                                            [ 77%]
+tests/test_paper_full.py::TestCLIOutputFlag::test_output_flag_writes_file PASSED                                                                                                                                                                                       [ 83%]
+tests/test_paper_full.py::TestGraphConditionalEdges::test_graph_has_find_full_text_node PASSED                                                                                                                                                                         [ 88%]
+tests/test_paper_full.py::TestGraphConditionalEdges::test_graph_has_fulltext_conditional_edge PASSED                                                                                                                                                                   [ 94%]
+tests/test_paper_full.py::TestWorkflowWithDOI::test_workflow_with_doi_input PASSED                                                                                                                                                                                     [100%]
+
+============================================================================================================================= 18 passed in 1.69s =============================================================================================================================
+(.venv) wsnyder_93@Wyatt:~/projects/math395/a7-workflows-cli-wsnyder215$ 

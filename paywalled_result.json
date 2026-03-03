@@ -1,0 +1,23 @@
+{
+  "query_url": "https://doi.org/10.1016/j.jfineco.2025.104216",
+  "citation": {
+    "title": null,
+    "authors": [],
+    "venue": null,
+    "year": null
+  },
+  "links": {
+    "query": "https://doi.org/10.1016/j.jfineco.2025.104216",
+    "doi": null,
+    "arxiv": "https://arxiv.org/abs/2025.10421",
+    "full_text": "https://arxiv.org/pdf/2025.10421.pdf"
+  },
+  "abstract": null,
+  "summary": null,
+  "warnings": [
+    "Could not fetch metadata from any API",
+    "Could not extract text from PDF: https://arxiv.org/pdf/2025.10421.pdf",
+    "Cannot extract metadata: no full text available",
+    "No content available for summarization"
+  ]
+}

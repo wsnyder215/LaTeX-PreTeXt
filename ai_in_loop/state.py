@@ -29,14 +29,14 @@ class PaperState(TypedDict, total=False):
     # === Identifiers ===
     # ACTIVITY 1: Add a field here to track the input type ("arxiv" or "doi")
     identifier: str | None  # Normalized arXiv ID (e.g., "1706.03762") or DOI
-
+    input_type : str | None
     # === Metadata (from APIs or LLM extraction) ===
     metadata: dict | None  # Contains: title, authors, venue, year, abstract
 
     # === Full text ===
     # ACTIVITY 1: Add a field here to store the open access URL from Unpaywall
     full_text: str | None  # Extracted PDF content (when available)
-
+    full_text_url: str | None
     # === Links ===
     arxiv_link: str | None  # arXiv abstract page URL
     doi_link: str | None  # DOI resolver URL

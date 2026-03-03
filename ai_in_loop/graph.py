@@ -81,13 +81,19 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph.add_node("fetch_full_text", fetch_full_text)
     graph.add_node("llm_extract_metadata", llm_extract_metadata)
     graph.add_node("summarize", summarize)
+    graph.add_node("find_full_text", find_full_text)
+    graph.add_node("partial_result_warning", partial_result_warning)
+    graph.add_node("format_citation_only", format_citation_only)
 
     # ACTIVITY 1: Add new nodes based on your hand-drawn graph
 
     # Add edges for starter workflow
     graph.add_edge(START, "parse_input")
     graph.add_edge("parse_input", "fetch_metadata_apis")
-    graph.add_edge("fetch_metadata_apis", "fetch_full_text")
+    graph.add_edge("fetch_metadata_apis", "find_full_text")
+    graph.add_edge("summarize", END)
+    graph.add_edge("format_citation_only", END)
+    graph.add_edge("partial_result_warning", END)
 
     # ACTIVITY 1: Modify the edge above and add conditional routing based on your graph
 
@@ -100,6 +106,17 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
             "llm_extract_metadata": "llm_extract_metadata",
         },
     )
+    graph.add_conditional_edges(
+        "find_full_text",
+        route_by_fulltext,
+        {
+            "fetch_full_text": "fetch_full_text",
+            "summarize": "summarize",
+            "format_citation_only": "format_citation_only",
+            "partial_result_warning": "partial_result_warning",
+        },
+    )
+    
 
     # After LLM extraction, proceed to summarize
     graph.add_edge("llm_extract_metadata", "summarize")
@@ -131,7 +148,9 @@ def analyze_paper(url: str, cfg: Config) -> PaperState:
     initial_state: PaperState = {
         "query_url": url,
         "identifier": None,
+        "input_type": None,
         "metadata": None,
+        "full_text_url": None,
         "full_text": None,
         "arxiv_link": None,
         "doi_link": None,

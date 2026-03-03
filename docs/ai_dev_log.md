@@ -32,18 +32,18 @@ Keep entries lightweight with bullet points or brief paragraphs. Copy the templa
 
 ## Entry 7 - Paper Analyzer Workflow Extensions
 
-**Date:** REPLACE_ME
+**Date:** 03/03/2026
 
-**Goal:** REPLACE_ME
+**Goal:** Utilize a more complex graph workflow in an information extraction 'app' for research texts.
 
-**Tool used:** REPLACE_ME
+**Tool used:** claude
 
-**Prompt/Question:** REPLACE_ME
+**Prompt/Question:** "find some elsevier research articles blocked by a paywall. Make them recent... Not like that! I don't want you to give me access to them, just to find articles that have a paywall. I'm testing a model workflow to see how it works with summarizing articles it can't fully access... "
 
-**AI Response:** REPLACE_ME
+**AI Response:** gave some article links, none of which proved to be quite what I was looking for. 
 
-**Changes Made:** REPLACE_ME
+**Changes Made:** graph.py, nodes.py, state.py, tools.py(?), activity1_implementation.md, activity2_exploration.md, ai_dev_log.md. 
 
-**Testing:** REPLACE_ME
+**Testing:** Ran program with a number of research article links, as well as the built in tests. 
 
-**Result:** REPLACE_ME
+**Result:** Summaries generated for those for which summaries were possible. Others did not provide any information. All built in tests passed.
