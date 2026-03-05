@@ -168,6 +168,21 @@ def get_graph_image(cfg: Config, output_path: str | None = None) -> bytes | None
 
         return image_bytes
 
+    except Exception as e:
+        import sys
+
+        print(f"PNG generation failed: {e}", file=sys.stderr)
+        return None
+
+
+def get_graph_mermaid(cfg: Config) -> str | None:
+    """Generate Mermaid text for the workflow graph (no network call).
+
+    Fallback when draw_mermaid_png() fails (e.g. SSL/network issues).
+    Output can be pasted into https://mermaid.live to render visually.
+    """
+    try:
+        graph = build_graph(cfg)
+        return graph.get_graph().draw_mermaid()
     except Exception:
-        # Visualization requires optional dependencies (graphviz, etc.)
         return None
