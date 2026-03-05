@@ -42,7 +42,6 @@ def analyze(
         "-v",
         help="Show detailed progress information",
     ),
-    # ACTIVITY 1: Add --output/-o option here
     output: Optional[str] = typer.Option(
         None,
         "--output",
@@ -87,7 +86,6 @@ def analyze(
         console.print(f"[red]Error: {e}[/red]")
         raise typer.Exit(code=1)
 
-    # ACTIVITY 1: Add file output support here
     if output:
         output_path = Path(output)
         output_path.write_text(output_text, encoding="utf-8")

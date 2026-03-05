@@ -62,7 +62,7 @@ def parse_input(state: "PaperState") -> "PaperState":
     2. If not arXiv, tries to extract a DOI
     3. Sets input_type and identifier fields
 
-    ACTIVITY 1: Extend this to handle DOI inputs by:
+    Extend this to handle DOI inputs by:
     - Checking for DOI if arXiv ID not found
     - Setting input_type to "doi" when DOI is found
     - Setting identifier to the DOI
@@ -81,14 +81,12 @@ def parse_input(state: "PaperState") -> "PaperState":
     if arxiv_id:
         return {
             **state,
-            # ACTIVITY 1: Add input_type field
              "input_type": "arxiv",
             "identifier": arxiv_id,
             "arxiv_link": get_arxiv_abs_url(arxiv_id),
             "warnings": warnings,
         }
 
-    # ACTIVITY 1: Add DOI parsing here
     doi = extract_doi(query_url)
     if doi:
         return {
@@ -131,7 +129,6 @@ def fetch_metadata_apis(state: "PaperState") -> "PaperState":
         return {**state, "metadata": None, "warnings": warnings}
 
     # Determine input type (for now, assume arXiv if we have arxiv_link)
-    # ACTIVITY 1: Use input_type field instead
     # is_arxiv = state.get("arxiv_link") is not None
     is_arxiv = state.get("input_type") == "arxiv"
 
@@ -222,7 +219,7 @@ def fetch_metadata_apis(state: "PaperState") -> "PaperState":
 def find_full_text(state: "PaperState") -> "PaperState":
     """Find open access full text URL using Unpaywall.
 
-    ACTIVITY 1: Implement this node to:
+    Implement this node to:
     1. Get DOI from doi_link or metadata
     2. Query Unpaywall for open access URL
     3. Fall back to arXiv PDF if no Unpaywall result
@@ -234,7 +231,6 @@ def find_full_text(state: "PaperState") -> "PaperState":
     Returns:
         Updated state with full_text_url set
     """
-    # ACTIVITY 1: Implement this node
     warnings = list(state.get("warnings", []))
     full_text_url = None
 
@@ -279,10 +275,6 @@ def fetch_full_text(state: "PaperState") -> "PaperState":
     """
     warnings = list(state.get("warnings", []))
 
-    # ACTIVITY 1: Delete the starter code block and uncomment the replacement.
-    # The replacement is simpler because find_full_text already determined
-    # the best URL (from Unpaywall or arXiv), so we just use it directly.
-
     # --- REPLACEMENT (uncomment this block) ---
     full_text_url = state.get("full_text_url")
     if not full_text_url:
@@ -319,7 +311,7 @@ def route_by_metadata(state: "PaperState") -> Literal["summarize", "llm_extract_
 def route_no_fulltext(state: "PaperState") -> Literal["format_citation_only", "partial_result_warning"]:
     """Route when no full text is available.
 
-    ACTIVITY 1: Implement this routing function to:
+    Implement this routing function to:
     - Return "format_citation_only" if metadata exists (has title)
     - Return "partial_result_warning" otherwise
 
@@ -329,7 +321,6 @@ def route_no_fulltext(state: "PaperState") -> Literal["format_citation_only", "p
     Returns:
         Route to citation-only if metadata exists, otherwise warning
     """
-    # ACTIVITY 1: Implement this routing function
     # See docs/activity1_implementation.md Step 4
     # Hint: Look at route_by_metadata() for the pattern
     if state.get("metadata") and state["metadata"].get("title"):
@@ -342,7 +333,7 @@ def route_by_fulltext(
 ) -> Literal["fetch_full_text", "format_citation_only", "partial_result_warning"]:
     """Route based on whether full text URL is available.
 
-    ACTIVITY 1: Implement this routing function to:
+    Implement this routing function to:
     - Return "fetch_full_text" if full_text_url is set
     - Otherwise, call route_no_fulltext() to determine the no-fulltext path
 
@@ -352,7 +343,6 @@ def route_by_fulltext(
     Returns:
         Route name as Literal type
     """
-    # ACTIVITY 1: Implement this routing function
     # See docs/activity1_implementation.md Step 4
     if state.get("full_text_url"):
         return "fetch_full_text"
@@ -498,7 +488,7 @@ Summary:"""
 def format_citation_only(state: "PaperState") -> "PaperState":
     """Format output when no full text is available.
 
-    ACTIVITY 1: Implement this node for the no-full-text branch.
+    Implement this node for the no-full-text branch.
     Sets summary to indicate only citation info is available.
 
     Args:
@@ -507,20 +497,21 @@ def format_citation_only(state: "PaperState") -> "PaperState":
     Returns:
         Updated state with summary indicating citation-only output
     """
-    # ACTIVITY 1: Implement this node
+   
     # This should set summary to a message like:
     # "Full text not available. Citation information provided above."
-
+    warnings = list(state.get("warnings", []))
     return {
         **state,
         "summary": "Full text not available. Citation information provided above.",
+        "warnings": warnings,
     }
 
 
 def partial_result_warning(state: "PaperState") -> "PaperState":
     """Handle case where neither metadata nor full text is available.
 
-    ACTIVITY 1: Implement this node for the error branch.
+    Implement this node for the error branch.
     Adds a warning about incomplete results.
 
     Args:
@@ -529,7 +520,7 @@ def partial_result_warning(state: "PaperState") -> "PaperState":
     Returns:
         Updated state with warning about partial results
     """
-    # ACTIVITY 1: Implement this node
+    
     warnings = list(state.get("warnings", []))
     warnings.append("Could not retrieve paper metadata or full text")
 

@@ -57,7 +57,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     - Linear flow: parse -> fetch_metadata -> fetch_full_text
     - One conditional edge for metadata routing
 
-    ACTIVITY 1: Extend this to add:
+    Extend this to add:
     - find_full_text node between fetch_metadata_apis and fetch_full_text
     - Conditional edge based on full_text_url availability
     - Branch nodes for no-full-text cases
@@ -85,7 +85,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph.add_node("partial_result_warning", partial_result_warning)
     graph.add_node("format_citation_only", format_citation_only)
 
-    # ACTIVITY 1: Add new nodes based on your hand-drawn graph
+    
 
     # Add edges for starter workflow
     graph.add_edge(START, "parse_input")
@@ -95,8 +95,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph.add_edge("format_citation_only", END)
     graph.add_edge("partial_result_warning", END)
 
-    # ACTIVITY 1: Modify the edge above and add conditional routing based on your graph
-
+    
     # Conditional edge: route based on metadata availability
     graph.add_conditional_edges(
         "fetch_full_text",
@@ -124,7 +123,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     # End after summarize
     graph.add_edge("summarize", END)
 
-    # ACTIVITY 1: Add edges to END for terminal nodes in your graph
+    
 
     return graph.compile()
 
