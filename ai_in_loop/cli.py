@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 
 from .config import Config
-from .graph import analyze_paper, get_graph_image
+from .graph import analyze_paper, get_graph_image, get_graph_mermaid
 from .output import format_output
 
 console = Console()
@@ -122,10 +122,25 @@ def visualize(
 
     if image_bytes:
         console.print(f"[green]Visualization saved to: {output_path}[/green]")
+        return
+
+    # PNG failed (usually SSL/network issue reaching mermaid.ink API).
+    # Fall back to saving Mermaid text that can be rendered at mermaid.live.
+    console.print("[yellow]PNG generation failed (see error above).[/yellow]")
+    console.print("[yellow]Falling back to Mermaid text diagram...[/yellow]")
+
+    mermaid_path = str(Path(output_path).with_suffix(".mmd"))
+    mermaid_text = get_graph_mermaid(cfg)
+
+    if mermaid_text:
+        Path(mermaid_path).write_text(mermaid_text, encoding="utf-8")
+        console.print(f"[green]Mermaid diagram saved to: {mermaid_path}[/green]")
+        console.print("[dim]To render as PNG:[/dim]")
+        console.print("[dim]  1. Open https://mermaid.live[/dim]")
+        console.print("[dim]  2. Paste the contents of the .mmd file[/dim]")
+        console.print("[dim]  3. Download the PNG from the right panel[/dim]")
     else:
         console.print("[red]Error: Could not generate visualization.[/red]")
-        console.print("[dim]Make sure you have the required dependencies installed:[/dim]")
-        console.print("[dim]  pip install grandalf[/dim]")
         raise typer.Exit(code=1)
 
 
