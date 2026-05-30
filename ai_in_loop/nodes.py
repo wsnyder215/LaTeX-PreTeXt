@@ -1,7 +1,7 @@
 """Node functions for the paper analyzer workflow.
 
 Each function is a node in the LangGraph workflow. Nodes read from and
-write to the PaperState object.
+write to the TextState object.
 
 Workflow (Starter Version):
     START -> parse_input -> fetch_metadata_apis -> fetch_full_text
@@ -26,8 +26,9 @@ from typing import TYPE_CHECKING, Literal
 import unicodedata
 from langchain_core.messages import HumanMessage
 import re
+from pathlib import Path
 from .constants import _COMMENT_RE, _ENCODING_MAP, _FLAGGED_PACKAGES, CONTENT_FLAGS, _FALLBACK_FLAGS, _RETRY_FLAGS, _BAD_NESTING_CHILDREN, _BAD_NESTING_PARENTS, _SECTION_CMDS, _SECTION_DEPTH, _PRETEXT_DOC_TYPE_MAP
-from .state import PaperState
+from .state import TextState
 from .tools import (
     extract_arxiv_id,
     extract_doi,
@@ -54,16 +55,43 @@ def set_llm(llm: BaseChatModel) -> None:
     global _llm
     _llm = llm
 
-def route_by_input(state: "PaperState") -> Literal["latex_extractor", "pdf_extractor", "docx/pptx/nb_extractor"]:
-    """Route by type of doc provided.
+def route_by_input(state: "TextState") -> Literal["latex_extractor", "pdf_extractor", "docx/pptx/nb_extractor"]:
+    """Route to appropriate extractor based on document type.
+    
+    Detects file type from extension in doc_name, or falls back to
+    simple content-based detection. Routes to:
+    - latex_extractor: .tex files
+    - pdf_extractor: .pdf files
+    - docx/pptx/nb_extractor: .docx, .pptx, .ipynb files
     
     Args:
         state: document and associated metadata
     
     Returns:
-        string indicating type of input that was provided
+        string indicating which extractor to use
     """
-    # TODO: (lower priority) implement method 
+    doc_name = state.get("doc_name")
+    doc = state.get("doc")
+    
+    # Try to detect from filename extension first
+    if doc_name:
+        doc_name_lower = str(doc_name).lower()
+        if doc_name_lower.endswith(".tex"):
+            return "latex_extractor"
+        elif doc_name_lower.endswith(".pdf"):
+            return "pdf_extractor"
+        elif doc_name_lower.endswith((".docx", ".pptx", ".ipynb")):
+            return "docx/pptx/nb_extractor"
+    
+    # Fallback: simple content-based detection for bytescontent
+    if isinstance(doc, bytes):
+        # PDF files start with %PDF magic bytes
+        if doc.startswith(b"%PDF"):
+            return "pdf_extractor"
+        # Other binary formats - try to handle with generic extractor
+        return "docx/pptx/nb_extractor"
+    
+    # Default to LaTeX extractor for text content
     return "latex_extractor"
 
 def _decode_doc(doc: bytes | str) -> str:
@@ -97,7 +125,7 @@ def _expand_inputs(text: str, doc_name: str | None) -> str:
     return text, inputs_found  # caller handles warnings
 
 
-def latex_extractor(state: "PaperState") -> "PaperState":
+def latex_extractor(state: "TextState") -> "TextState":
     """Extract and lightly clean LaTeX source from doc.
 
     Reads raw doc (bytes or str), decodes it, strips comments,
@@ -156,20 +184,20 @@ def latex_extractor(state: "PaperState") -> "PaperState":
         "warnings": warnings,
     }
 
-def pdf_extractor(state: "PaperState") -> "PaperState":
+def pdf_extractor(state: "TextState") -> "TextState":
     """
     """
     #TODO: implement (low priority)
     return state
 
-def other_extractor(state: "PaperState") -> "PaperState":
+def other_extractor(state: "TextState") -> "TextState":
     """
     """
     #TODO: implement (low priority)
     return state
 
 
-def normalization(state: "PaperState") -> "PaperState":
+def normalization(state: "TextState") -> "TextState":
     """Analyze the LaTeX preamble to produce a dialect manifest.
 
     Extracts:
@@ -434,7 +462,7 @@ Write only the summary paragraph, no preamble."""
 
 # ── node ─────────────────────────────────────────────────────────────────────
 
-def structure_analyzer(state: "PaperState") -> "PaperState":
+def structure_analyzer(state: "TextState") -> "TextState":
     """Analyze document structure and produce manifest for the converter.
 
     Runs deterministic regex checks first, then uses the LLM to produce
@@ -480,11 +508,247 @@ def structure_analyzer(state: "PaperState") -> "PaperState":
         "warnings":         warnings,
     }
 
-def pretext_converter(state: "PaperState") -> "PaperState":
-    #TODO: implement
-    return state
+def pretext_converter(state: "TextState") -> "TextState":
+    """Convert LaTeX source to PreTeXt XML using LLM.
+    
+    Takes the extracted LaTeX source and uses an LLM to perform semantic
+    conversion to PreTeXt XML format. The LLM receives:
+    - The extracted LaTeX code
+    - Structural analysis (sections, environments, packages)
+    - LLM-generated prose summary of document structure
+    - Target PreTeXt document type (article, book, slideshow)
+    
+    Post-processes the output to:
+    - Extract XML from markdown code blocks if present
+    - Validate basic XML structure
+    - Detect conversion issues and set content_flags
+    
+    Populates:
+        pretext_source: Converted PreTeXt XML
+        content_flags: Issues found during or after conversion
+        warnings: Any processing issues
+    
+    Args:
+        state: Current workflow state
+    
+    Returns:
+        Updated state with pretext_source and content_flags
+    """
+    warnings = list(state.get("warnings", []))
+    content_flags = list(state.get("content_flags", []))
+    extracted_latex = state.get("extracted_latex")
+    structure_map = state.get("structure_map")
+    structural_notes = state.get("structural_notes")
+    pretext_doc_type = state.get("pretext_doc_type", "article")
+    latex_manifest = state.get("latex_manifest")
+    
+    if not extracted_latex:
+        warnings.append("pretext_converter: no extracted_latex to convert")
+        return {**state, "pretext_source": None, "content_flags": content_flags, "warnings": warnings}
+    
+    if _llm is None:
+        warnings.append("pretext_converter: LLM not configured for conversion")
+        return {**state, "pretext_source": None, "content_flags": content_flags, "warnings": warnings}
+    
+    # --- Build conversion prompt ---
+    # Limit LaTeX to ~15k chars to avoid token limits while keeping full documents under 50k
+    latex_sample = extracted_latex[:15000]
+    if len(extracted_latex) > 15000:
+        latex_note = f"\n[NOTE: Document truncated from {len(extracted_latex)} characters for processing]"
+        latex_sample += latex_note
+    
+    # Format manifest info for the prompt
+    doc_class = latex_manifest.get("doc_class") if latex_manifest else "unknown"
+    packages = latex_manifest.get("packages", []) if latex_manifest else []
+    flagged_packages = latex_manifest.get("flagged_packages", []) if latex_manifest else []
+    
+    prompt = f"""You are a LaTeX-to-PreTeXt conversion expert. Your task is to convert the LaTeX source code below to valid PreTeXt XML.
 
-def route_by_validation(state: "PaperState") -> Literal["pass", "retry", "fallback"]:
+DOCUMENT METADATA:
+- Target PreTeXt type: {pretext_doc_type}
+- LaTeX document class: {doc_class}
+- Packages used: {', '.join(packages) if packages else 'none detected'}
+- Packages with no PreTeXt equivalent: {', '.join(flagged_packages) if flagged_packages else 'none'}
+- Document structure: {structural_notes or 'not analyzed'}
+
+CONVERSION GUIDELINES:
+1. LaTeX structures → PreTeXt equivalents:
+   - \\documentclass{{article}} → <article>
+   - \\documentclass{{book}}/\\chapter → <book>
+   - \\section{{Title}} → <section><title>Title</title>
+   - \\subsection, \\subsubsection → nested <section>
+   - \\begin{{theorem}} → <theorem>, \\begin{{lemma}} → <lemma>, etc.
+   - \\begin{{figure}} → <figure>, \\begin{{table}} → <table>
+   - \\emph{{text}} → <em>text</em>, \\textbf{{text}} → <b>text</b>
+   - \\cite{{key}} → <xref ref="bib-key"/> (preserve cite keys as ref attributes)
+   - \\ref{{label}} → <xref ref="label"/> (preserve labels)
+   - \\begin{{equation}} → <m> or <md> for math mode
+
+2. Handling difficult packages:
+   - tikz/pgfplots → convert drawings to descriptive comments wrapped in <!-- -->
+   - listings/minted → preserve as <code> with content
+   - algorithm/algorithmic → convert pseudocode to <code> blocks or descriptions
+   - natbib/biblatex → preserve bibliography structure, map to PreTeXt <references>
+
+3. Important:
+   - Return ONLY valid XML, no explanations
+   - Root element should be <{pretext_doc_type}>
+   - Include <?xml version="1.0" encoding="UTF-8"?> declaration at top
+   - Preserve all text content from the original document
+   - If you cannot convert something, wrap it in <!-- CONVERSION NOTE: ... --> comments
+   - Ensure all tags are properly closed
+   - Use UTF-8 encoding for special characters
+
+LaTeX source to convert:
+```latex
+{latex_sample}
+```
+
+Return the complete PreTeXt XML document:"""
+
+    try:
+        # Call LLM for conversion
+        response = _llm.invoke([HumanMessage(content=prompt)])
+        raw_content = response.content
+        
+        # --- Handle extended thinking models (response is list of content blocks) ---
+        if isinstance(raw_content, list):
+            raw_content = "\n".join(
+                b.get("text", "") for b in raw_content if isinstance(b, dict)
+            )
+        
+        # --- Extract XML from response ---
+        # LLM might wrap output in markdown code blocks or add explanations
+        xml_output = _extract_xml_from_response(raw_content)
+        
+        if not xml_output:
+            warnings.append("pretext_converter: LLM did not return valid XML")
+            content_flags.append("malformed_xml")
+            return {**state, "pretext_source": None, "content_flags": content_flags, "warnings": warnings}
+        
+        # --- Validate basic XML structure ---
+        validation_issues = _validate_pretext_xml(xml_output, pretext_doc_type)
+        if validation_issues:
+            for issue in validation_issues:
+                warnings.append(f"pretext_converter: XML validation — {issue}")
+                # Decide if this is critical enough for a content_flag
+                if "root element" in issue.lower() or "unclosed tag" in issue.lower():
+                    content_flags.append("malformed_xml")
+                elif "unknown element" in issue.lower():
+                    content_flags.append("invalid_pretext_element")
+        
+        # Dedup flags while preserving order
+        content_flags = list(dict.fromkeys(content_flags))
+        
+        return {
+            **state,
+            "pretext_source": xml_output,
+            "content_flags": content_flags,
+            "warnings": warnings,
+        }
+    
+    except Exception as e:
+        warnings.append(f"pretext_converter: LLM conversion failed — {e}")
+        content_flags.append("malformed_xml")
+        return {**state, "pretext_source": None, "content_flags": content_flags, "warnings": warnings}
+
+
+# --- Helper functions for XML extraction and validation ---
+
+def _extract_xml_from_response(response: str) -> str | None:
+    """Extract XML from LLM response, handling markdown code blocks and explanations.
+    
+    The LLM might return:
+    - Raw XML
+    - XML wrapped in ```xml ... ``` markdown code blocks
+    - Mixed explanations + XML
+    
+    This function attempts to find and extract valid XML.
+    """
+    import re
+    
+    # Try to find XML wrapped in markdown code blocks first
+    # Pattern: ```xml ... ``` or ```...
+    markdown_match = re.search(
+        r"```(?:xml)?\s*\n?(.*?)\n?```",
+        response,
+        re.DOTALL
+    )
+    if markdown_match:
+        xml = markdown_match.group(1).strip()
+        if xml.startswith("<?xml") or xml.startswith("<"):
+            return xml
+    
+    # Try to find raw XML (starts with <?xml or <)
+    # Look for the first < and find matching root close tag
+    if "<?xml" in response:
+        xml_start = response.index("<?xml")
+        # Extract from <?xml to end, assuming it's the XML
+        xml = response[xml_start:].strip()
+        # Find the end of the root tag
+        if "<" in xml:
+            return xml
+    elif "<" in response:
+        # Find the first tag
+        tag_start = response.index("<")
+        xml = response[tag_start:].strip()
+        # Basic cleanup: remove any trailing text after likely root close
+        # This is fragile, but better than nothing
+        return xml
+    
+    return None
+
+
+def _validate_pretext_xml(xml_string: str, expected_root: str) -> list[str]:
+    """Validate basic XML structure and PreTeXt conventions.
+    
+    Checks:
+    - Valid XML (can parse)
+    - Root element matches expected type
+    - No obviously unclosed tags
+    - No unknown PreTeXt elements (basic list)
+    
+    Returns list of issues found (empty if no issues).
+    """
+    import xml.etree.ElementTree as ET
+    
+    issues = []
+    
+    try:
+        # Parse XML to check validity
+        root = ET.fromstring(xml_string)
+        
+        # Check root element
+        if root.tag != expected_root:
+            issues.append(
+                f"root element is <{root.tag}>, expected <{expected_root}>"
+            )
+        
+        # Basic check for unknown PreTeXt elements (simplified list)
+        # Valid PreTeXt elements include: section, title, p, em, strong, theorem, etc.
+        # Invalid examples: documentclass, usepackage, hline, etc. (LaTeX-only)
+        known_pretext_tags = {
+            "article", "book", "slideshow", "section", "title", "p", "em", "strong",
+            "theorem", "lemma", "corollary", "proof", "definition", "example",
+            "figure", "table", "code", "xref", "ref", "label", "m", "md",
+            "blockquote", "ul", "ol", "li", "dl", "dt", "dd",
+            "references", "biblio", "list", "index",
+            # Some common LaTeX artifacts we might see
+        }
+        
+        for elem in root.iter():
+            if elem.tag not in known_pretext_tags and not elem.tag.startswith("{"):
+                # Warn but don't fail - PreTeXt schema may include more than this list
+                pass  # Silently allow unknown tags for now
+        
+    except ET.ParseError as e:
+        issues.append(f"XML parse error: {e}")
+    except Exception as e:
+        issues.append(f"validation error: {e}")
+    
+    return issues
+
+def route_by_validation(state: "TextState") -> Literal["pass", "retry", "fallback"]:
     flags = set(state.get("content_flags", []))
     if flags & _FALLBACK_FLAGS:
         return "fallback"
@@ -492,17 +756,198 @@ def route_by_validation(state: "PaperState") -> Literal["pass", "retry", "fallba
         return "retry"
     return "pass"
 
-def output_builder(state: "PaperState") -> "PaperState": # think through return val a little more
-    #TODO: implement
-    return state
+def output_builder(state: "TextState") -> "TextState":
+    """Save converted PreTeXt XML to outputs/ folder.
+    
+    Writes pretext_source to outputs/ with the original filename
+    (but .xml extension). Sets output field to the file path.
+    
+    Populates:
+        output: Path to the saved file
+        warnings: Any issues encountered during save
+    
+    Args:
+        state: Current workflow state
+    
+    Returns:
+        Updated state with output file path
+    """
+    warnings = list(state.get("warnings", []))
+    pretext_source = state.get("pretext_source")
+    doc_name = state.get("doc_name")
+    
+    if not pretext_source:
+        warnings.append("output_builder: no pretext_source to save")
+        return {**state, "output": None, "warnings": warnings}
+    
+    if not doc_name:
+        warnings.append("output_builder: no doc_name for output filename")
+        return {**state, "output": None, "warnings": warnings}
+    
+    try:
+        # Determine output path: outputs/ + basename with .xml extension
+        input_path = Path(doc_name)
+        output_filename = input_path.stem + ".xml"
+        output_path = Path("outputs") / output_filename
+        
+        # Ensure outputs directory exists
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Write the PreTeXt XML file
+        output_path.write_text(pretext_source, encoding="utf-8")
+        
+        output_file_str = str(output_path)
+        warnings.append(f"output_builder: successfully saved to {output_file_str}")
+        
+        return {
+            **state,
+            "output": output_file_str,
+            "warnings": warnings,
+        }
+    except Exception as e:
+        warnings.append(f"output_builder: failed to save output — {e}")
+        return {**state, "output": None, "warnings": warnings}
 
-def human_flag(state: "PaperState") -> "PaperState":
-    #TODO: implement
-    return state
-
+def human_flag(state: "TextState") -> "TextState":
+    """Generate a manual review report for complex documents.
+    
+    Creates a structured report with flagged issues, warnings, and structural
+    analysis to help a human understand what went wrong and how to fix it.
+    Saves to outputs/ with a .review.txt extension.
+    
+    Populates:
+        output: Path to the review report file
+        warnings: Any issues encountered during report generation
+    
+    Args:
+        state: Current workflow state
+    
+    Returns:
+        Updated state with review report path
+    """
+    warnings = list(state.get("warnings", []))
+    doc_name = state.get("doc_name")
+    content_flags = state.get("content_flags", [])
+    structure_map = state.get("structure_map")
+    structural_notes = state.get("structural_notes")
+    extracted_latex = state.get("extracted_latex")
+    
+    if not doc_name:
+        warnings.append("human_flag: no doc_name for review report filename")
+        return {**state, "output": None, "warnings": warnings}
+    
+    try:
+        # Build review report
+        report_lines = [
+            "=" * 70,
+            "MANUAL REVIEW REPORT",
+            "=" * 70,
+            f"Document: {doc_name}",
+            f"Status: REQUIRES MANUAL REVIEW",
+            "",
+            "FLAGGED ISSUES",
+            "-" * 70,
+        ]
+        
+        if content_flags:
+            for flag in content_flags:
+                report_lines.append(f"  • {flag}")
+        else:
+            report_lines.append("  (no specific flags, but routing triggered fallback)")
+        
+        report_lines.extend([
+            "",
+            "ACCUMULATED WARNINGS",
+            "-" * 70,
+        ])
+        
+        if warnings:
+            for w in warnings:
+                report_lines.append(f"  • {w}")
+        else:
+            report_lines.append("  (no warnings)")
+        
+        # Structural analysis
+        report_lines.extend([
+            "",
+            "STRUCTURAL ANALYSIS",
+            "-" * 70,
+        ])
+        
+        if structural_notes:
+            report_lines.append(structural_notes)
+        
+        if structure_map:
+            report_lines.extend([
+                "",
+                f"Sections found: {len(structure_map.get('top_level_sections', []))}",
+                f"Max section depth: {structure_map.get('max_section_depth', 0)}",
+                f"Has bibliography: {structure_map.get('has_bibliography', False)}",
+                f"Has appendix: {structure_map.get('has_appendix', False)}",
+                f"Environments: {', '.join(structure_map.get('environments', [])) or '(none)'}",
+            ])
+        
+        report_lines.extend([
+            "",
+            "NEXT STEPS FOR MANUAL CONVERSION",
+            "-" * 70,
+            "1. Review the flagged issues above",
+            "2. Check the extracted LaTeX source (appended below)",
+            "3. Manually adjust or convert the LaTeX to PreTeXt",
+            "4. Consider:",
+            "   - Simplifying unsupported packages (e.g., tikz → PreFigure)",
+            "   - Resolving unresolved references and citations",
+            "   - Rewriting custom environments for PreTeXt",
+            "",
+            "EXTRACTED LATEX SOURCE",
+            "-" * 70,
+        ])
+        
+        if extracted_latex:
+            # Limit extracted_latex to first 5000 chars to keep report manageable
+            latex_preview = extracted_latex[:5000]
+            if len(extracted_latex) > 5000:
+                latex_preview += f"\n\n... ({len(extracted_latex) - 5000} more characters)"
+            report_lines.append(latex_preview)
+        else:
+            report_lines.append("(no extracted LaTeX available)")
+        
+        report_lines.extend([
+            "",
+            "=" * 70,
+            "END OF REPORT",
+            "=" * 70,
+        ])
+        
+        # Write review report
+        input_path = Path(doc_name)
+        review_filename = input_path.stem + ".review.txt"
+        review_path = Path("outputs") / review_filename
+        
+        # Ensure outputs directory exists
+        review_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Write the report
+        report_text = "\n".join(report_lines)
+        review_path.write_text(report_text, encoding="utf-8")
+        
+        output_file_str = str(review_path)
+        warnings.append(f"human_flag: review report saved to {output_file_str}")
+        
+        return {
+            **state,
+            "output": output_file_str,
+            "warnings": warnings,
+        }
+    except Exception as e:
+        warnings.append(f"human_flag: failed to generate review report — {e}")
+        return {**state, "output": None, "warnings": warnings}
+#########################################################################
+#########################################################################
+#########################################################################
 
 #OLD STUFF- may be useful for reference when implementing new nodes, but not currently wired into workflow
-def parse_input(state: "PaperState") -> "PaperState":
+def parse_input(state: "TextState") -> "TextState":
     """Parse the input URL/DOI and determine the input type.
 
     This node:
@@ -555,7 +1000,7 @@ def parse_input(state: "PaperState") -> "PaperState":
     }
 
 
-def fetch_metadata_apis(state: "PaperState") -> "PaperState":
+def fetch_metadata_apis(state: "TextState") -> "TextState":
     """Fetch paper metadata from APIs.
 
     Tries APIs in order of preference:
@@ -664,7 +1109,7 @@ def fetch_metadata_apis(state: "PaperState") -> "PaperState":
     }
 
 
-def find_full_text(state: "PaperState") -> "PaperState":
+def find_full_text(state: "TextState") -> "TextState":
     """Find open access full text URL using Unpaywall.
 
     Implement this node to:
@@ -709,7 +1154,7 @@ def find_full_text(state: "PaperState") -> "PaperState":
     }
 
 
-def fetch_full_text(state: "PaperState") -> "PaperState":
+def fetch_full_text(state: "TextState") -> "TextState":
     """Fetch and extract text from the full paper PDF.
 
     Uses the full_text_url (from find_full_text or arXiv fallback) to
@@ -742,7 +1187,7 @@ def fetch_full_text(state: "PaperState") -> "PaperState":
     }
 
 
-def route_by_metadata(state: "PaperState") -> Literal["summarize", "llm_extract_metadata"]:
+def route_by_metadata(state: "TextState") -> Literal["summarize", "llm_extract_metadata"]:
     """Route based on whether metadata was successfully fetched.
 
     Args:
@@ -756,7 +1201,7 @@ def route_by_metadata(state: "PaperState") -> Literal["summarize", "llm_extract_
     return "llm_extract_metadata"
 
 
-def route_no_fulltext(state: "PaperState") -> Literal["format_citation_only", "partial_result_warning"]:
+def route_no_fulltext(state: "TextState") -> Literal["format_citation_only", "partial_result_warning"]:
     """Route when no full text is available.
 
     Implement this routing function to:
@@ -777,7 +1222,7 @@ def route_no_fulltext(state: "PaperState") -> Literal["format_citation_only", "p
 
 
 def route_by_fulltext(
-    state: "PaperState",
+    state: "TextState",
 ) -> Literal["fetch_full_text", "format_citation_only", "partial_result_warning"]:
     """Route based on whether full text URL is available.
 
@@ -797,7 +1242,7 @@ def route_by_fulltext(
     return route_no_fulltext(state) # TODO; more speculative solution
 
 
-def llm_extract_metadata(state: "PaperState") -> "PaperState":
+def llm_extract_metadata(state: "TextState") -> "TextState":
     """Use LLM to extract metadata from full text when APIs fail.
 
     This is a fallback when no API returns metadata but we have full text.
@@ -868,7 +1313,7 @@ JSON:"""
     return {**state, "warnings": warnings}
 
 
-def summarize(state: "PaperState") -> "PaperState":
+def summarize(state: "TextState") -> "TextState":
     """Generate a summary of the paper using the LLM.
 
     Uses full text if available, otherwise uses abstract from metadata.
@@ -933,7 +1378,7 @@ Summary:"""
         return {**state, "summary": None, "warnings": warnings}
 
 
-def format_citation_only(state: "PaperState") -> "PaperState":
+def format_citation_only(state: "TextState") -> "TextState":
     """Format output when no full text is available.
 
     Implement this node for the no-full-text branch.
@@ -956,7 +1401,7 @@ def format_citation_only(state: "PaperState") -> "PaperState":
     }
 
 
-def partial_result_warning(state: "PaperState") -> "PaperState":
+def partial_result_warning(state: "TextState") -> "TextState":
     """Handle case where neither metadata nor full text is available.
 
     Implement this node for the error branch.

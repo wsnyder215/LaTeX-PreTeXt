@@ -1,6 +1,6 @@
 """Output formatting for paper analysis results.
 
-This module provides functions to format PaperState results as JSON or
+This module provides functions to format TextState results as JSON or
 Markdown for CLI output.
 """
 
@@ -10,10 +10,10 @@ import json
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .state import PaperState
+    from .state import TextState
 
 
-def format_json(state: "PaperState") -> str:
+def format_json(state: "TextState") -> str:
     """Format paper analysis results as JSON.
 
     Produces the output structure specified in the assignment:
@@ -56,7 +56,7 @@ def format_json(state: "PaperState") -> str:
     return json.dumps(output, indent=2, ensure_ascii=False)
 
 
-def format_markdown(state: "PaperState") -> str:
+def format_markdown(state: "TextState") -> str:
     """Format paper analysis results as Markdown.
 
     Produces human-readable output with sections for citation, abstract,
@@ -134,7 +134,7 @@ def format_markdown(state: "PaperState") -> str:
     return "\n".join(lines)
 
 
-def format_output(state: "PaperState", fmt: str = "json") -> str:
+def format_output(state: "TextState", fmt: str = "json") -> str:
     """Format paper analysis results in the specified format.
 
     Args:

@@ -31,18 +31,7 @@ from langgraph.graph.state import CompiledStateGraph
 from .config import Config
 from .llm import get_llm
 from .nodes import (
-    fetch_full_text,
-    fetch_metadata_apis,
-    find_full_text,
-    format_citation_only,
-    llm_extract_metadata,
-    parse_input,
-    partial_result_warning,
-    route_by_fulltext,
-    route_by_metadata,
-    route_no_fulltext,
     set_llm,
-    summarize,
     route_by_input,
     latex_extractor,
     pdf_extractor,
@@ -54,10 +43,8 @@ from .nodes import (
     output_builder,
     human_flag,
 )
-from .state import PaperState
+from .state import TextState
 
-if TYPE_CHECKING:
-    pass
 
 
 def build_graph(cfg: Config) -> CompiledStateGraph:
@@ -82,8 +69,8 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     llm = get_llm(cfg)
     set_llm(llm)
 
-    # Create the graph with PaperState
-    graph = StateGraph(PaperState)
+    # Create the graph with TextState
+    graph = StateGraph(TextState)
 
     # Add nodes
     graph.add_node("latex_extractor", latex_extractor)
@@ -127,7 +114,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     return graph.compile()
 
 
-def analyze_paper(doc, extra_instructions: str | None, url: str, cfg: Config) -> PaperState:
+def analyze_paper(doc, extra_instructions: str | None, url: str, cfg: Config) -> TextState:
     """Analyze a paper from an arXiv URL or DOI.
 
     Main entry point for paper analysis. Builds the graph and runs it
@@ -138,12 +125,12 @@ def analyze_paper(doc, extra_instructions: str | None, url: str, cfg: Config) ->
         cfg: Configuration object
 
     Returns:
-        Final PaperState with analysis results
+        Final TextState with analysis results
     """
     graph = build_graph(cfg)
 
     # Initialize state with the query URL
-    initial_state: PaperState = {
+    initial_state: TextState = {
         "doc_name": None,
         "doc": doc,
         "doc_type": None,

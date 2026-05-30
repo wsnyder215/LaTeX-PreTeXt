@@ -3,7 +3,7 @@
 from typing import TypedDict
 
 
-class PaperState(TypedDict, total=False):
+class TextState(TypedDict, total=False):
 
     # === Input ===
     doc: bytes | str | None       # Raw file content (bytes for PDF/docx, str for .tex)
