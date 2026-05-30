@@ -1,44 +1,47 @@
-"""State schema for the paper analyzer workflow.
-
-This module defines the PaperState TypedDict that flows through the LangGraph
-workflow. Each node reads from and writes to fields in this state.
-"""
+"""State schema for the LaTeX → PreTeXt converter workflow."""
 
 from typing import TypedDict
 
 
 class PaperState(TypedDict, total=False):
-    """State object that flows through the paper analyzer workflow.
-
-    The workflow processes academic papers from arXiv URLs or DOIs,
-    fetching metadata and optionally generating summaries when full text
-    is available.
-
-    Fields are organized into logical groups:
-    - Input: What the user provided
-    - Identifiers: Normalized paper identifiers
-    - Metadata: Bibliographic information
-    - Full text: Content for summarization
-    - Links: URLs to paper resources
-    - Output: Generated content and status
-    """
 
     # === Input ===
-    query_url: str  # Original URL/DOI from user
+    doc: bytes | str | None       # Raw file content (bytes for PDF/docx, str for .tex)
+    doc_name: str | None          # Original filename, used for output naming
+    doc_type: str | None          # Detected type: "latex", "pdf", "docx", "pptx", "notebook"
+    extra_instructions: str | None  # Optional user-provided conversion hints
 
-    # === Identifiers ===
-    identifier: str | None  # Normalized arXiv ID (e.g., "1706.03762") or DOI
-    input_type : str | None
-    # === Metadata (from APIs or LLM extraction) ===
-    metadata: dict | None  # Contains: title, authors, venue, year, abstract
+    # === Extraction ===
+    doc_text: str | None          # Raw text pulled from the document
+    extracted_latex: str | None   # Cleaned LaTeX source (after extraction + light cleanup)
 
-    # === Full text ===
-    full_text: str | None  # Extracted PDF content (when available)
-    full_text_url: str | None
-    # === Links ===
-    arxiv_link: str | None  # arXiv abstract page URL
-    doi_link: str | None  # DOI resolver URL
+    # === Normalization (latex_extractor path only) ===
+    latex_manifest: dict | None
+    # Shape:
+    # {
+    #   "doc_class": str | None,          e.g. "article", "beamer", "amsbook"
+    #   "packages": list[str],            all \usepackage calls
+    #   "macros": dict[str, dict],        \newcommand definitions
+    #   "flagged_packages": list[str],    packages with no PreTeXt analog
+    # }
 
-    # === Output ===
-    summary: str | None  # LLM-generated summary (only if full text available)
-    warnings: list[str]  # Any issues encountered during processing
+    # === Structure Analysis ===
+    structural_notes: str | None  # LLM-produced notes on document organization
+    pretext_doc_type: str | None  # Target PreTeXt root type: "book", "article", "slideshow"
+    structure_map: dict | None
+    # Shape:
+    # {
+    #   "top_level_sections": list[str],     section titles in order
+    #   "environments": list[str],           unique environment names found (theorem, figure, etc.)
+    #   "has_bibliography": bool,
+    #   "has_appendix": bool,
+    #   "max_section_depth": int,            1=section only, 2=subsection, 3=subsubsection
+    # }
+    
+    # === Conversion ===
+    pretext_source: str | None    # The converted PreTeXt XML output
+
+    # === Validation & Output ===
+    content_flags: list[str]      # Issues found during validation (drives retry/fallback routing)
+    warnings: list[str]           # Non-fatal issues accumulated across all nodes
+    output: str | None            # Final deliverable (may equal pretext_source, or be a report)

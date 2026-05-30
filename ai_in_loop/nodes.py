@@ -23,9 +23,10 @@ Workflow (Full Version - After Activity 1):
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
-
+import unicodedata
 from langchain_core.messages import HumanMessage
-
+import re
+from .constants import _COMMENT_RE, _ENCODING_MAP, _FLAGGED_PACKAGES, CONTENT_FLAGS, _FALLBACK_FLAGS, _RETRY_FLAGS, _BAD_NESTING_CHILDREN, _BAD_NESTING_PARENTS, _SECTION_CMDS, _SECTION_DEPTH, _PRETEXT_DOC_TYPE_MAP
 from .state import PaperState
 from .tools import (
     extract_arxiv_id,
@@ -53,7 +54,454 @@ def set_llm(llm: BaseChatModel) -> None:
     global _llm
     _llm = llm
 
+def route_by_input(state: "PaperState") -> Literal["latex_extractor", "pdf_extractor", "docx/pptx/nb_extractor"]:
+    """Route by type of doc provided.
+    
+    Args:
+        state: document and associated metadata
+    
+    Returns:
+        string indicating type of input that was provided
+    """
+    # TODO: (lower priority) implement method 
+    return "latex_extractor"
 
+def _decode_doc(doc: bytes | str) -> str:
+    """Decode bytes to string, trying UTF-8 then latin-1 as fallback."""
+    if isinstance(doc, str):
+        return doc
+    try:
+        return doc.decode("utf-8")
+    except UnicodeDecodeError:
+        return doc.decode("latin-1")
+
+
+def _strip_comments(text: str) -> str:
+    """Remove LaTeX comments (% to end of line), preserving escaped \%."""
+    return _COMMENT_RE.sub("", text)
+
+
+def _normalize_encoding(text: str) -> str:
+    """Replace common LaTeX accent commands with unicode equivalents."""
+    for latex, uni in _ENCODING_MAP.items():
+        text = text.replace(latex, uni)
+    # Normalize unicode to NFC
+    return unicodedata.normalize("NFC", text)
+
+
+def _expand_inputs(text: str, doc_name: str | None) -> str:
+    """Warn-only stub for \\input / \\include — single-file assumption for now."""
+    # If we later support multi-file projects, this is where we'd
+    # resolve and inline \input{chapter1} etc.
+    inputs_found = re.findall(r"\\(?:input|include)\{(.+?)\}", text)
+    return text, inputs_found  # caller handles warnings
+
+
+def latex_extractor(state: "PaperState") -> "PaperState":
+    """Extract and lightly clean LaTeX source from doc.
+
+    Reads raw doc (bytes or str), decodes it, strips comments,
+    normalizes encoding artifacts, and flags any \\input/\\include
+    references that would require multi-file resolution.
+
+    Populates:
+        doc_text:       raw decoded source, unchanged
+        extracted_latex: cleaned source ready for normalization
+        doc_type:       set to "latex" if not already set
+        warnings:       any issues encountered
+
+    Args:
+        state: Current workflow state
+
+    Returns:
+        Updated state
+    """
+    warnings = list(state.get("warnings", []))
+    doc = state.get("doc")
+
+    if not doc:
+        warnings.append("latex_extractor: no document content in state")
+        return {**state, "doc_text": None, "extracted_latex": None, "warnings": warnings}
+
+    # Decode
+    try:
+        raw_text = _decode_doc(doc)
+    except Exception as e:
+        warnings.append(f"latex_extractor: decoding failed — {e}")
+        return {**state, "doc_text": None, "extracted_latex": None, "warnings": warnings}
+
+    # Light sanity check — does this look like LaTeX at all?
+    if "\\documentclass" not in raw_text and "\\begin{document}" not in raw_text:
+        warnings.append(
+            "latex_extractor: no \\documentclass or \\begin{document} found — "
+            "may not be a valid LaTeX file"
+        )
+
+    # Clean
+    cleaned = _strip_comments(raw_text)
+    cleaned = _normalize_encoding(cleaned)
+    cleaned, inputs_found = _expand_inputs(cleaned, state.get("doc_name"))
+
+    if inputs_found:
+        warnings.append(
+            f"latex_extractor: \\input/\\include references found and not resolved "
+            f"(multi-file projects not yet supported): {', '.join(inputs_found)}"
+        )
+
+    return {
+        **state,
+        "doc_type": state.get("doc_type") or "latex",
+        "doc_text": raw_text,
+        "extracted_latex": cleaned,
+        "warnings": warnings,
+    }
+
+def pdf_extractor(state: "PaperState") -> "PaperState":
+    """
+    """
+    #TODO: implement (low priority)
+    return state
+
+def other_extractor(state: "PaperState") -> "PaperState":
+    """
+    """
+    #TODO: implement (low priority)
+    return state
+
+
+def normalization(state: "PaperState") -> "PaperState":
+    """Analyze the LaTeX preamble to produce a dialect manifest.
+
+    Extracts:
+    - Document class (article, beamer, amsbook, etc.)
+    - All loaded packages
+    - Custom macro definitions (\\newcommand / \\renewcommand)
+    - Packages flagged as having no PreTeXt analog
+
+    Args:
+        state: Current workflow state, expects doc_text to be set
+
+    Returns:
+        Updated state with latex_manifest populated
+    """
+    warnings = list(state.get("warnings", []))
+    doc_text = state.get("doc_text") or ""
+
+    # --- Document class ---
+    doc_class = None
+    cls_match = re.search(r"\\documentclass(?:\[.*?\])?\{(.+?)\}", doc_text)
+    if cls_match:
+        doc_class = cls_match.group(1).strip()
+    else:
+        warnings.append("normalization: could not detect document class")
+
+    # --- Packages ---
+    # Handles \usepackage{pkg} and \usepackage[opts]{pkg1,pkg2}
+    packages: list[str] = []
+    for m in re.finditer(r"\\usepackage(?:\[.*?\])?\{(.+?)\}", doc_text, re.DOTALL):
+        for pkg in m.group(1).split(","):
+            pkg = pkg.strip()
+            if pkg:
+                packages.append(pkg)
+
+    # --- Macros ---
+    # Captures \newcommand{\name}[n]{def} and \newcommand{\name}{def}
+    macros: dict[str, dict] = {}
+    macro_pattern = re.compile(
+        r"\\(?:new|renew)command\*?\s*"   # \newcommand or \renewcommand
+        r"\{?(\\[a-zA-Z]+)\}?"            # \macroname (with or without braces)
+        r"(?:\[(\d)\])?"                  # optional arg count [n]
+        r"\{((?:[^{}]|\{[^{}]*\})*)\}",   # definition (one level of nesting)
+        re.DOTALL
+    )
+    for m in macro_pattern.finditer(doc_text):
+        name, nargs, definition = m.group(1), m.group(2), m.group(3)
+        macros[name] = {
+            "args": int(nargs) if nargs else 0,
+            "def": definition.strip(),
+        }
+
+    # --- Flag problematic packages ---
+    flagged = [p for p in packages if p in _FLAGGED_PACKAGES]
+    if flagged:
+        warnings.append(
+            f"normalization: packages with no PreTeXt analog detected: {', '.join(flagged)}"
+        )
+
+    manifest = {
+        "doc_class": doc_class,
+        "packages": packages,
+        "macros": macros,
+        "flagged_packages": flagged,
+    }
+
+    return {
+        **state,
+        "latex_manifest": manifest,
+        "warnings": warnings,
+    }
+
+# (helper)
+def _infer_pretext_doc_type(doc_class: str | None, max_depth: int) -> str:
+    """Infer PreTeXt document type from doc class and structural depth."""
+    if doc_class:
+        mapped = _PRETEXT_DOC_TYPE_MAP.get(doc_class.lower())
+        if mapped:
+            return mapped
+    # Fallback: if chapters exist it's book-like regardless of class
+    if max_depth >= 1 and doc_class and "book" in doc_class.lower():
+        return "book"
+    return "article"
+
+# (helper)
+def _find_sections(text: str) -> tuple[list[str], int]:
+    """Return ordered list of section titles and max depth found."""
+    sections = []
+    max_depth = 0
+    pattern = re.compile(
+        r"\\(chapter|section|subsection|subsubsection)\*?\{([^}]*)\}"
+    )
+    for m in pattern.finditer(text):
+        cmd, title = m.group(1), m.group(2).strip()
+        depth = _SECTION_DEPTH[cmd]
+        max_depth = max(max_depth, depth)
+        sections.append(title)
+    return sections, max_depth
+
+# (helper)
+def _find_environments(text: str) -> list[str]:
+    """Return unique environment names from \\begin{...} calls."""
+    return list(dict.fromkeys(  # preserves order, deduplicates
+        re.findall(r"\\begin\{([a-zA-Z*]+)\}", text)
+    ))
+
+# (helper)
+def _check_refs(text: str) -> bool:
+    """Return True if any \\ref or \\eqref has no matching \\label."""
+    labels = set(re.findall(r"\\label\{([^}]+)\}", text))
+    refs   = set(re.findall(r"\\(?:eq)?ref\{([^}]+)\}", text))
+    return bool(refs - labels)
+
+# (helper)
+def _check_cites(text: str) -> bool:
+    """Return True if any \\cite key has no matching \\bibitem."""
+    bibitems = set(re.findall(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}", text))
+    cites    = set(re.findall(r"\\cite(?:\[[^\]]*\])?\{([^}]+)\}", text))
+    # If bibitems is empty they're probably using a .bib file — don't flag
+    if not bibitems:
+        return False
+    return bool(cites - bibitems)
+
+# (helper)
+def _check_missing_captions(text: str) -> bool:
+    """Return True if any figure or table environment has no \\caption."""
+    pattern = re.compile(
+        r"\\begin\{(figure|table)\*?\}(.*?)\\end\{\1\*?\}",
+        re.DOTALL
+    )
+    for m in pattern.finditer(text):
+        if "\\caption" not in m.group(2):
+            return True
+    return False
+
+# (helper)
+def _check_bad_nesting(text: str) -> bool:
+    """Return True if theorem-like environments appear inside figure/table."""
+    pattern = re.compile(
+        r"\\begin\{(figure|table)\*?\}(.*?)\\end\{\1\*?\}",
+        re.DOTALL
+    )
+    child_pattern = re.compile(
+        r"\\begin\{(theorem|lemma|proof|corollary|definition)\}"
+    )
+    for m in pattern.finditer(text):
+        if child_pattern.search(m.group(2)):
+            return True
+    return False
+
+# (helper)
+def _build_structure_map(text: str, manifest: dict | None) -> dict:
+    """Run all deterministic checks and return a structure_map dict."""
+    sections, max_depth = _find_sections(text)
+    environments        = _find_environments(text)
+
+    has_chapter   = any(
+        re.search(rf"\\chapter\*?\{{", text) for _ in [None]
+    )
+    has_bib       = bool(
+        re.search(r"\\bibliography\{|\\begin\{thebibliography\}", text)
+    )
+    has_appendix  = bool(re.search(r"\\appendix", text))
+
+    return {
+        "top_level_sections":  sections,
+        "environments":        environments,
+        "has_bibliography":    has_bib,
+        "has_appendix":        has_appendix,
+        "max_section_depth":   max_depth,
+        "has_chapters":        max_depth >= 1 and bool(
+            re.search(r"\\chapter", text)
+        ),
+    }
+
+# (helper)
+def _collect_flags(text: str, manifest: dict | None, structure_map: dict) -> list[str]:
+    """Run all flag checks and return list of applicable flag strings."""
+    flags = []
+    envs = set(structure_map["environments"])
+
+    if _check_refs(text):
+        flags.append("unresolved_ref")
+    if _check_cites(text):
+        flags.append("unresolved_cite")
+    if _check_missing_captions(text):
+        flags.append("missing_caption")
+    if _check_bad_nesting(text):
+        flags.append("unsupported_nesting")
+
+    # Custom environments from manifest
+    if manifest and manifest.get("macros"):
+        custom_envs = set(re.findall(r"\\newenvironment\{([^}]+)\}", text))
+        if custom_envs:
+            flags.append("unknown_environment")
+
+    # Package-driven flags
+    flagged_pkgs = set(manifest.get("flagged_packages", [])) if manifest else set()
+    if flagged_pkgs & {"tikz", "pgf", "pgfplots", "forest"}:
+        if any(e in envs for e in {"tikzpicture", "pgfpicture"}):
+            flags.append("flagged_package_structural")
+    if flagged_pkgs & {"listings", "minted"}:
+        flags.append("code_listing_detected")
+    if flagged_pkgs & {"algorithm", "algorithmic", "algorithmicx"}:
+        flags.append("algorithm_environment_detected")
+    if flagged_pkgs & {"natbib", "biblatex"}:
+        flags.append("bibliography_system_migration")
+
+    # Validate against known vocabulary
+    unknown = [f for f in flags if f not in CONTENT_FLAGS]
+    if unknown:
+        raise ValueError(f"structure_analyzer produced unknown flags: {unknown}")
+
+    return flags
+
+# (helper)
+def _build_structural_notes(structure_map: dict, manifest: dict | None, pretext_doc_type: str) -> str:
+    """Use LLM to produce a prose summary of document structure for the converter."""
+    if _llm is None:
+        # Fallback: produce a minimal structured string without LLM
+        return (
+            f"Document type: {pretext_doc_type}. "
+            f"Sections: {', '.join(structure_map['top_level_sections']) or 'none detected'}. "
+            f"Environments: {', '.join(structure_map['environments']) or 'none'}. "
+            f"Has bibliography: {structure_map['has_bibliography']}. "
+            f"Has appendix: {structure_map['has_appendix']}."
+        )
+
+    prompt = f"""You are helping prepare a LaTeX-to-PreTeXt conversion. 
+Based on the structural analysis below, write a concise paragraph (5-8 sentences) 
+summarizing the document's organization for a converter. Focus on:
+- What kind of document this is and its overall shape
+- What major content types appear (theorems, figures, code, etc.)
+- Any structural features that need special handling in PreTeXt
+- The target PreTeXt document type and why it fits
+
+Structural analysis:
+- Target PreTeXt type: {pretext_doc_type}
+- Document class: {manifest.get('doc_class') if manifest else 'unknown'}
+- Top-level sections: {structure_map['top_level_sections'] or ['none detected']}
+- Max section depth: {structure_map['max_section_depth']}
+- Environments found: {structure_map['environments']}
+- Has bibliography: {structure_map['has_bibliography']}
+- Has appendix: {structure_map['has_appendix']}
+- Flagged packages: {manifest.get('flagged_packages', []) if manifest else []}
+
+Write only the summary paragraph, no preamble."""
+
+    try:
+        response = _llm.invoke([HumanMessage(content=prompt)])
+        content = response.content
+        if isinstance(content, list):
+            content = "\n".join(
+                b.get("text", "") for b in content if isinstance(b, dict)
+            )
+        return content.strip()
+    except Exception as e:
+        return (
+            f"[LLM structural notes failed: {e}] "
+            f"Document type: {pretext_doc_type}, "
+            f"sections: {structure_map['top_level_sections']}."
+        )
+
+# ── node ─────────────────────────────────────────────────────────────────────
+
+def structure_analyzer(state: "PaperState") -> "PaperState":
+    """Analyze document structure and produce manifest for the converter.
+
+    Runs deterministic regex checks first, then uses the LLM to produce
+    prose structural notes. Populates:
+        structure_map:    structured dict of document features
+        structural_notes: prose summary for the converter prompt
+        pretext_doc_type: target PreTeXt root type
+        content_flags:    structural issues found
+
+    Args:
+        state: Current workflow state
+
+    Returns:
+        Updated state
+    """
+    warnings     = list(state.get("warnings", []))
+    content_flags = list(state.get("content_flags", []))
+    text         = state.get("extracted_latex") or ""
+    manifest     = state.get("latex_manifest")
+
+    if not text:
+        warnings.append("structure_analyzer: no extracted_latex in state, skipping")
+        return {**state, "warnings": warnings}
+
+    # Deterministic analysis
+    structure_map    = _build_structure_map(text, manifest)
+    new_flags        = _collect_flags(text, manifest, structure_map)
+    content_flags    = list(dict.fromkeys(content_flags + new_flags))  # dedup, preserve order
+
+    # Infer PreTeXt doc type
+    doc_class        = manifest.get("doc_class") if manifest else None
+    pretext_doc_type = _infer_pretext_doc_type(doc_class, structure_map["max_section_depth"])
+
+    # LLM-produced prose notes
+    structural_notes = _build_structural_notes(structure_map, manifest, pretext_doc_type)
+
+    return {
+        **state,
+        "structure_map":    structure_map,
+        "structural_notes": structural_notes,
+        "pretext_doc_type": pretext_doc_type,
+        "content_flags":    content_flags,
+        "warnings":         warnings,
+    }
+
+def pretext_converter(state: "PaperState") -> "PaperState":
+    #TODO: implement
+    return state
+
+def route_by_validation(state: "PaperState") -> Literal["pass", "retry", "fallback"]:
+    flags = set(state.get("content_flags", []))
+    if flags & _FALLBACK_FLAGS:
+        return "fallback"
+    if flags & _RETRY_FLAGS:
+        return "retry"
+    return "pass"
+
+def output_builder(state: "PaperState") -> "PaperState": # think through return val a little more
+    #TODO: implement
+    return state
+
+def human_flag(state: "PaperState") -> "PaperState":
+    #TODO: implement
+    return state
+
+
+#OLD STUFF- may be useful for reference when implementing new nodes, but not currently wired into workflow
 def parse_input(state: "PaperState") -> "PaperState":
     """Parse the input URL/DOI and determine the input type.
 

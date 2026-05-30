@@ -43,6 +43,16 @@ from .nodes import (
     route_no_fulltext,
     set_llm,
     summarize,
+    route_by_input,
+    latex_extractor,
+    pdf_extractor,
+    other_extractor,
+    normalization,
+    structure_analyzer,
+    pretext_converter,
+    route_by_validation,
+    output_builder,
+    human_flag,
 )
 from .state import PaperState
 
@@ -76,59 +86,48 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph = StateGraph(PaperState)
 
     # Add nodes
-    graph.add_node("parse_input", parse_input)
-    graph.add_node("fetch_metadata_apis", fetch_metadata_apis)
-    graph.add_node("fetch_full_text", fetch_full_text)
-    graph.add_node("llm_extract_metadata", llm_extract_metadata)
-    graph.add_node("summarize", summarize)
-    graph.add_node("find_full_text", find_full_text)
-    graph.add_node("partial_result_warning", partial_result_warning)
-    graph.add_node("format_citation_only", format_citation_only)
-
+    graph.add_node("latex_extractor", latex_extractor)
+    graph.add_node("pdf_extractor", pdf_extractor)
+    graph.add_node("other_extractor", other_extractor)
+    graph.add_node("normalization", normalization)
+    graph.add_node("structure_analyzer", structure_analyzer)
+    graph.add_node("pretext_converter", pretext_converter)
+    graph.add_node("output_builder", output_builder)
+    graph.add_node("human_flag", human_flag)
     
-
     # Add edges for starter workflow
-    graph.add_edge(START, "parse_input")
-    graph.add_edge("parse_input", "fetch_metadata_apis")
-    graph.add_edge("fetch_metadata_apis", "find_full_text")
-    graph.add_edge("summarize", END)
-    graph.add_edge("format_citation_only", END)
-    graph.add_edge("partial_result_warning", END)
+    graph.add_edge("latex_extractor", "normalization")
+    graph.add_edge("pdf_extractor", "normalization")
+    graph.add_edge("other_extractor", "normalization")
+    graph.add_edge("normalization", "structure_analyzer")
+    graph.add_edge("structure_analyzer", "pretext_converter")
+    graph.add_edge("output_builder", END)
+    graph.add_edge("human_flag", END)
 
     
     # Conditional edge: route based on metadata availability
     graph.add_conditional_edges(
-        "fetch_full_text",
-        route_by_metadata,
+        START,
+        route_by_input,
         {
-            "summarize": "summarize",
-            "llm_extract_metadata": "llm_extract_metadata",
+            "latex_extractor": "latex_extractor",
+            "pdf_extractor": "pdf_extractor",
+            "docx/pptx/nb_extractor": "other_extractor"
         },
     )
     graph.add_conditional_edges(
-        "find_full_text",
-        route_by_fulltext,
+        "pretext_converter",
+        route_by_validation,
         {
-            "fetch_full_text": "fetch_full_text",
-            "summarize": "summarize",
-            "format_citation_only": "format_citation_only",
-            "partial_result_warning": "partial_result_warning",
+            "pass": "output_builder",
+            "retry": "pretext_converter", # a little unclear if this is the best route
+            "fallback": "human_flag"
         },
     )
-    
-
-    # After LLM extraction, proceed to summarize
-    graph.add_edge("llm_extract_metadata", "summarize")
-
-    # End after summarize
-    graph.add_edge("summarize", END)
-
-    
-
     return graph.compile()
 
 
-def analyze_paper(url: str, cfg: Config) -> PaperState:
+def analyze_paper(doc, extra_instructions: str | None, url: str, cfg: Config) -> PaperState:
     """Analyze a paper from an arXiv URL or DOI.
 
     Main entry point for paper analysis. Builds the graph and runs it
@@ -145,16 +144,17 @@ def analyze_paper(url: str, cfg: Config) -> PaperState:
 
     # Initialize state with the query URL
     initial_state: PaperState = {
-        "query_url": url,
-        "identifier": None,
-        "input_type": None,
-        "metadata": None,
-        "full_text_url": None,
-        "full_text": None,
-        "arxiv_link": None,
-        "doi_link": None,
-        "summary": None,
+        "doc_name": None,
+        "doc": doc,
+        "doc_type": None,
+        "doc_text": None,
+        "extra_instructions": extra_instructions,
+        "extracted_latex": None,
+        "expanded_latex": None,
+        "pretext_doc_type": None,
+        "structural_notes": None,
         "warnings": [],
+        "content_flags": [],
     }
 
     # Run the graph
