@@ -30,8 +30,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from .config import Config
-from .graph import analyze_paper, get_graph_image, get_graph_mermaid
-from .output import format_output
+from .graph import convert_doc, get_graph_image, get_graph_mermaid
 
 console = Console()
 app = typer.Typer(help="LaTeX-to-PreTeXt Converter CLI")
@@ -123,7 +122,7 @@ def convert(
             if verbose:
                 progress.add_task("Converting...", total=None)
             
-            result = analyze_paper(
+            result = convert_doc(
                 doc=doc_content,
                 extra_instructions=extra_instructions,
                 doc_name=str(input_path),
@@ -241,7 +240,7 @@ def batch(
                 doc_content = doc_bytes.decode("latin-1")
 
             # Run conversion
-            result = analyze_paper(
+            result = convert_doc(
                 doc=doc_content,
                 extra_instructions=None,
                 doc_name=str(input_file),

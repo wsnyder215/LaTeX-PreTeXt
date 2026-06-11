@@ -1,4 +1,4 @@
-"""LLM setup for the paper analyzer.
+"""LLM setup for the LaTeX-to-PreTeXt converter.
 
 This module provides:
 - MockChatModel: Deterministic mock for testing without API calls
@@ -20,9 +20,7 @@ class MockChatModel(BaseChatModel):
     """Deterministic mock chat model for testing without API calls.
 
     Returns predictable responses based on the input prompt, useful for
-    stable tests and offline development. Handles paper analyzer tasks:
-    - Summarization requests
-    - Metadata extraction requests
+    stable tests and offline development.
     """
 
     @property
@@ -43,6 +41,35 @@ class MockChatModel(BaseChatModel):
         lower = text.lower()
         return "extract metadata" in lower or "json" in lower and "title" in lower
 
+    def _is_pretext_conversion_request(self, text: str) -> bool:
+        """Check whether the prompt requests LaTeX-to-PreTeXt conversion."""
+        lower = text.lower()
+        return (
+            "latex-to-pretext conversion expert" in lower
+            and "return the complete pretext xml document" in lower
+        )
+
+    def _mock_pretext_response(self, text: str) -> str:
+        """Return a small, deterministic XML document for workflow tests."""
+        root_match = re.search(r"Root element should be <([a-zA-Z0-9_-]+)>", text)
+        root = root_match.group(1) if root_match else "article"
+        return f'''<?xml version="1.0" encoding="UTF-8"?>
+<{root}>
+  <title>Mock PreTeXt Conversion</title>
+  <section>
+    <title>A Simple Result</title>
+    <p>This document was converted by the deterministic mock model.</p>
+    <theorem xml:id="thm-sum-even">
+      <statement>
+        <p>The sum of two even integers is even.</p>
+      </statement>
+      <proof>
+        <p>If a = 2m and b = 2n, then a + b = 2(m+n), so the sum is even.</p>
+      </proof>
+    </theorem>
+  </section>
+</{root}>'''
+
     def _generate(
         self,
         messages: list[BaseMessage],
@@ -57,6 +84,18 @@ class MockChatModel(BaseChatModel):
             if isinstance(msg, HumanMessage):
                 human_content = str(msg.content)
                 break
+
+        # Conversion prompts can contain structural summaries, so detect them first.
+        if self._is_pretext_conversion_request(human_content):
+            return ChatResult(
+                generations=[
+                    ChatGeneration(
+                        message=AIMessage(
+                            content=self._mock_pretext_response(human_content)
+                        )
+                    )
+                ]
+            )
 
         # Handle summarization requests
         if self._is_summarize_request(human_content):

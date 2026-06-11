@@ -1,0 +1,42 @@
+\documentclass{article}
+
+\usepackage{amsmath}
+\usepackage{amsthm}
+
+\title{A Basic Proof About Even Integers}
+\author{Example Author}
+\date{}
+
+\newtheorem{theorem}{Theorem}
+
+\begin{document}
+
+\maketitle
+
+\section{A Simple Result}
+
+Recall that an integer is even if it can be written as twice another integer.
+
+\begin{theorem}\label{thm:sum-even}
+The sum of two even integers is even.
+\end{theorem}
+
+\begin{proof}
+Let \(a\) and \(b\) be even integers. Then there are integers \(m\) and \(n\)
+such that
+\[
+    a = 2m
+    \quad\text{and}\quad
+    b = 2n.
+\]
+Therefore,
+\[
+    a + b = 2m + 2n = 2(m+n).
+\]
+Because \(m+n\) is an integer, \(a+b\) is even.
+\end{proof}
+
+Theorem~\ref{thm:sum-even} illustrates how the definition of an even integer
+can be used directly in a proof.
+
+\end{document}

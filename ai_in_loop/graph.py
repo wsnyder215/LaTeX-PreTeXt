@@ -1,29 +1,6 @@
-"""LangGraph workflow for paper analysis.
-
-This module defines the graph structure for the paper analyzer workflow.
-The starter version implements a linear workflow with one conditional edge.
-Students extend it to add full-text availability routing.
-
-Starter Workflow:
-    START -> parse_input -> fetch_metadata_apis -> fetch_full_text
-          -> [route_by_metadata]
-               -> summarize (has metadata) -> END
-               -> llm_extract_metadata (no metadata) -> summarize -> END
-
-Full Workflow (After Activity 1):
-    START -> parse_input -> fetch_metadata_apis -> find_full_text
-          -> [route_by_fulltext]
-               -> fetch_full_text (has full_text_url)
-                    -> [route_by_metadata]
-                         -> summarize (has metadata) -> END
-                         -> llm_extract_metadata (no metadata) -> summarize -> END
-               -> format_citation_only (no full text, has metadata) -> END
-               -> partial_result_warning (no full text, no metadata) -> END
-"""
+"""LangGraph workflow for converting source documents to PreTeXt XML."""
 
 from __future__ import annotations
-
-from typing import TYPE_CHECKING
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -48,23 +25,7 @@ from .state import TextState
 
 
 def build_graph(cfg: Config) -> CompiledStateGraph:
-    """Build and compile the paper analyzer workflow graph.
-
-    The starter version implements:
-    - Linear flow: parse -> fetch_metadata -> fetch_full_text
-    - One conditional edge for metadata routing
-
-    Extend this to add:
-    - find_full_text node between fetch_metadata_apis and fetch_full_text
-    - Conditional edge based on full_text_url availability
-    - Branch nodes for no-full-text cases
-
-    Args:
-        cfg: Configuration object with LLM settings
-
-    Returns:
-        Compiled LangGraph application ready for invocation
-    """
+    """Build and compile the document conversion workflow."""
     # Set up LLM for nodes that need it
     llm = get_llm(cfg)
     set_llm(llm)
@@ -82,7 +43,6 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph.add_node("output_builder", output_builder)
     graph.add_node("human_flag", human_flag)
     
-    # Add edges for starter workflow
     graph.add_edge("latex_extractor", "normalization")
     graph.add_edge("pdf_extractor", "normalization")
     graph.add_edge("other_extractor", "normalization")
@@ -92,7 +52,6 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     graph.add_edge("human_flag", END)
 
     
-    # Conditional edge: route based on metadata availability
     graph.add_conditional_edges(
         START,
         route_by_input,
@@ -107,47 +66,40 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
         route_by_validation,
         {
             "pass": "output_builder",
-            "retry": "pretext_converter", # a little unclear if this is the best route
-            "fallback": "human_flag"
+            "retry": "pretext_converter",
+            "fallback": "human_flag",
         },
     )
     return graph.compile()
 
 
-def analyze_paper(doc, extra_instructions: str | None, url: str, cfg: Config) -> TextState:
-    """Analyze a paper from an arXiv URL or DOI.
-
-    Main entry point for paper analysis. Builds the graph and runs it
-    with the provided URL.
-
-    Args:
-        url: arXiv URL or DOI to analyze
-        cfg: Configuration object
-
-    Returns:
-        Final TextState with analysis results
-    """
+def convert_doc(
+    doc: bytes | str,
+    extra_instructions: str | None,
+    doc_name: str,
+    cfg: Config,
+) -> TextState:
+    """Run a source document through the PreTeXt conversion graph."""
     graph = build_graph(cfg)
 
-    # Initialize state with the query URL
     initial_state: TextState = {
-        "doc_name": None,
+        "doc_name": doc_name,
         "doc": doc,
         "doc_type": None,
         "doc_text": None,
         "extra_instructions": extra_instructions,
         "extracted_latex": None,
-        "expanded_latex": None,
         "pretext_doc_type": None,
         "structural_notes": None,
+        "pretext_source": None,
+        "conversion_attempts": 0,
+        "max_retries": 1,
         "warnings": [],
         "content_flags": [],
+        "output": None,
     }
 
-    # Run the graph
-    result = graph.invoke(initial_state)
-
-    return result
+    return graph.invoke(initial_state)
 
 
 def get_graph_image(cfg: Config, output_path: str | None = None) -> bytes | None:

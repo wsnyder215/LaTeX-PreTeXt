@@ -40,6 +40,8 @@ class TextState(TypedDict, total=False):
     
     # === Conversion ===
     pretext_source: str | None    # The converted PreTeXt XML output
+    conversion_attempts: int      # Total calls made to the converter node
+    max_retries: int              # Additional conversion attempts allowed
 
     # === Validation & Output ===
     content_flags: list[str]      # Issues found during validation (drives retry/fallback routing)

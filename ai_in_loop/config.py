@@ -1,4 +1,4 @@
-"""Configuration for the paper analyzer.
+"""Configuration for the LaTeX-to-PreTeXt converter.
 
 This module defines runtime configuration loaded from environment variables.
 """

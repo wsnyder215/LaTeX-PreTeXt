@@ -1,331 +1,281 @@
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/hslUktTh)
-# AI-in-the-Loop - A7: Paper Analyzer Workflow
+# AI-in-the-Loop LaTeX-to-PreTeXt Converter
 
-This assignment builds a paper analyzer using LangGraph that fetches paper metadata from academic APIs, finds full text when available, and generates summaries using an LLM.
+This project uses LangGraph and an LLM to convert source documents into
+[PreTeXt](https://pretextbook.org/) XML. The workflow extracts document
+content, analyzes its structure, asks a language model to perform the
+conversion, validates the generated XML, and either writes the result or
+creates a manual-review report.
 
-## What You'll Build
+The repository began as a paper-analyzer assignment template. Some internal
+cleanup and broader validation work remain, but the active application is now
+the document-to-PreTeXt converter described here.
 
-A workflow that:
-1. Accepts an arXiv URL or DOI as input
-2. Fetches metadata from Semantic Scholar, CrossRef, and arXiv APIs
-3. Discovers open access full text via Unpaywall
-4. Extracts text from PDFs
-5. Generates a summary using an LLM
-6. Outputs structured citation information and analysis
+## Features
 
-## Starter vs Full Version
+- Converts individual source files through a LangGraph workflow.
+- Routes LaTeX, PDF, DOCX, PPTX, and Jupyter notebook inputs to the appropriate
+  extraction path.
+- Detects LaTeX document classes, packages, macros, sections, environments,
+  references, and several potentially difficult constructs.
+- Uses Gemini for semantic conversion when configured.
+- Includes a deterministic mock model for offline workflow tests.
+- Performs basic XML validation after conversion.
+- Retries selected conversion issues once before requiring human review.
+- Writes successful conversions as `.xml` files.
+- Writes `.review.txt` reports when automatic conversion cannot be trusted.
+- Supports single-file and batch CLI commands.
+- Generates a PNG or Mermaid representation of the workflow graph.
 
-### Starter Workflow
+## Workflow
 
-The **starter code** provides a working workflow for arXiv papers with one conditional branch:
-
-```
-START -> parse_input -> fetch_metadata_apis -> fetch_full_text
-      -> [route_by_metadata]
-           -> summarize (has metadata) -> END
-           -> llm_extract_metadata (no metadata) -> summarize -> END
-```
-
-**Starter Nodes:**
-
-| Node | Purpose | State Fields Updated |
-|------|---------|---------------------|
-| `parse_input` | Extract arXiv ID from URL | `identifier`, `arxiv_link` |
-| `fetch_metadata_apis` | Fetch from Semantic Scholar, CrossRef, arXiv | `metadata`, `doi_link`, `arxiv_link` |
-| `fetch_full_text` | Download and extract PDF text (arXiv only) | `full_text` |
-| `llm_extract_metadata` | Use LLM to extract metadata from text | `metadata` |
-| `summarize` | Generate summary using LLM | `summary` |
-
-**Starter Routing Functions:**
-
-| Function | After Node | Purpose | Routes To |
-|----------|------------|---------|-----------|
-| `route_by_metadata` | `fetch_full_text` | Check if metadata was fetched | `"summarize"` or `"llm_extract_metadata"` |
-
-**Example Flow (Starter - arXiv paper):**
-```
-Input: "https://arxiv.org/abs/1706.03762"
-  -> parse_input: identifier="1706.03762", arxiv_link="https://arxiv.org/abs/1706.03762"
-  -> fetch_metadata_apis: metadata={title: "Attention Is All You Need", ...}, doi_link="https://doi.org/10.48550/arXiv.1706.03762"
-  -> fetch_full_text: full_text="Abstract\n\nThe dominant sequence..."
-  -> [route_by_metadata]: has metadata? YES
-  -> summarize: summary="This paper introduces the Transformer..."
-  -> END
-```
-
----
-
-### Full Workflow (After Activity 1)
-
-You'll extend it to support DOI inputs and conditional routing based on full-text availability:
-
-```
-START -> parse_input -> fetch_metadata_apis -> find_full_text
-      -> [route_by_fulltext]
-           -> fetch_full_text (has full_text_url)
-                -> [route_by_metadata]
-                     -> summarize (has metadata) -> END
-                     -> llm_extract_metadata (no metadata) -> summarize -> END
-           -> format_citation_only (no full text, has metadata) -> END
-           -> partial_result_warning (no full text, no metadata) -> END
+```text
+START
+  |
+  v
+route_by_input
+  |-- LaTeX ----------------> latex_extractor
+  |-- PDF ------------------> pdf_extractor
+  `-- DOCX/PPTX/IPYNB ------> other_extractor
+                                |
+                                v
+                           normalization
+                                |
+                                v
+                       structure_analyzer
+                                |
+                                v
+                       pretext_converter
+                                |
+                                v
+                      route_by_validation
+                         |       |       |
+                      pass    retry   fallback
+                         |       |       |
+                         v       |       v
+                  output_builder |   human_flag
+                         |       |       |
+                         v       `-------+
+                        END
 ```
 
-**Full Version Nodes:**
+The extractor routes converge on a shared normalization and conversion
+pipeline. Format-specific extraction details are still evolving and are not
+part of the public contract yet.
 
-| Node | Purpose | State Fields Updated |
-|------|---------|---------------------|
-| `parse_input` | Extract arXiv ID or DOI from URL | `input_type`, `identifier`, `arxiv_link` or `doi_link` |
-| `fetch_metadata_apis` | Fetch from Semantic Scholar, CrossRef, arXiv | `metadata`, `doi_link`, `arxiv_link` |
-| `find_full_text` | Query Unpaywall for open access URL | `full_text_url` |
-| `fetch_full_text` | Download and extract PDF text | `full_text` |
-| `llm_extract_metadata` | Use LLM to extract metadata from text | `metadata` |
-| `summarize` | Generate summary using LLM | `summary` |
-| `format_citation_only` | Set message when no full text available | `summary` |
-| `partial_result_warning` | Add warning when no data available | `warnings` |
+### Main Components
 
-**Full Version Routing Functions:**
+| Component | Responsibility |
+|---|---|
+| `route_by_input` | Select an extraction path from the filename and content |
+| Extractor nodes | Recover source content from the selected input format |
+| `normalization` | Build a source manifest containing document class, packages, and macros |
+| `structure_analyzer` | Identify sections, environments, references, and conversion risks |
+| `pretext_converter` | Ask the configured model to generate PreTeXt XML |
+| `route_by_validation` | Choose success, bounded retry, or manual review |
+| `output_builder` | Save a successful `.xml` conversion |
+| `human_flag` | Save a review report with warnings and source context |
 
-| Function | After Node | Purpose | Routes To |
-|----------|------------|---------|-----------|
-| `route_by_fulltext` | `find_full_text` | Check if open access URL found | `"fetch_full_text"`, `"format_citation_only"`, or `"partial_result_warning"` |
-| `route_no_fulltext` | (helper) | When no full text, check metadata | `"format_citation_only"` or `"partial_result_warning"` |
-| `route_by_metadata` | `fetch_full_text` | Check if metadata was fetched | `"summarize"` or `"llm_extract_metadata"` |
+## Requirements
 
-> **Note:** `route_no_fulltext` is a helper function called internally by `route_by_fulltext` - it does not require its own conditional edge in the graph. Only `route_by_fulltext` and `route_by_metadata` are used with `add_conditional_edges()`.
+- Python 3.10 or newer
+- The dependencies in `requirements.txt`
+- A Gemini API key for meaningful document conversion
 
-**Example Flow (Full - arXiv paper with full text):**
-```
-Input: "https://arxiv.org/abs/1706.03762"
-  -> parse_input: input_type="arxiv", identifier="1706.03762"
-  -> fetch_metadata_apis: metadata={...}, doi_link="https://doi.org/10.48550/arXiv.1706.03762"
-  -> find_full_text: full_text_url="https://arxiv.org/pdf/1706.03762.pdf"
-  -> [route_by_fulltext]: has full_text_url? YES
-  -> fetch_full_text: full_text="Abstract\n\nThe dominant sequence..."
-  -> [route_by_metadata]: has metadata? YES
-  -> summarize: summary="This paper introduces the Transformer..."
-  -> END
-```
+The deterministic mock model exercises the complete graph without making API
+calls. Its output is intentionally fixed and should be used for development and
+testing, not as a semantic conversion of the supplied document.
 
-**Example Flow (Full - DOI paper with OA version):**
-```
-Input: "https://doi.org/10.1038/nature12373"
-  -> parse_input: input_type="doi", identifier="10.1038/nature12373"
-  -> fetch_metadata_apis: metadata={title: "Nanometre-scale thermometry...", ...}, arxiv_link="https://arxiv.org/abs/1304.1068"
-  -> find_full_text: full_text_url="https://www.nature.com/articles/nature12373.pdf" (from Unpaywall)
-  -> [route_by_fulltext]: has full_text_url? YES
-  -> fetch_full_text: full_text="Sensitive probing of temperature..."
-  -> [route_by_metadata]: has metadata? YES
-  -> summarize: summary="This paper addresses nanoscale thermometry..."
-  -> END
-```
+## Setup
 
-**Example Flow (Full - paywalled DOI, citation only):**
-```
-Input: "https://doi.org/10.1016/some-paywalled-paper"
-  -> parse_input: input_type="doi", identifier="10.1016/some-paywalled-paper"
-  -> fetch_metadata_apis: metadata={title: "...", authors: [...], ...}
-  -> find_full_text: full_text_url=None (no OA version available)
-  -> [route_by_fulltext]: has full_text_url? NO -> [route_no_fulltext]: has metadata? YES
-  -> format_citation_only: summary="Full text not available. Citation information provided above."
-  -> END
-```
+### macOS or Linux
 
-**Example Flow (Full - invalid input):**
-```
-Input: "not-a-valid-url"
-  -> parse_input: input_type=None, identifier=None, warnings=["Could not parse..."]
-  -> fetch_metadata_apis: metadata=None
-  -> find_full_text: full_text_url=None
-  -> [route_by_fulltext]: has full_text_url? NO -> [route_no_fulltext]: has metadata? NO
-  -> partial_result_warning: warnings=["Could not retrieve paper metadata or full text"]
-  -> END
-```
-
-## Recommended Python
-
-- **Python 3.13.x** (course standard)
-
-## First-Time Setup
-
-### 1) Create + activate a venv
-
-**macOS / Linux**
 ```bash
-python3.13 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-```
-
-**Windows (PowerShell)**
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-### 2) Install deps
-
-```bash
 python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e .
+python -m pip install -r requirements.txt
+python -m pip install -e .
 ```
 
-### 3) Configure Gemini
+### Windows PowerShell
 
-1. Copy `.env.example` to `.env`
-2. Set `GEMINI_API_KEY=...` (from Google AI Studio)
-3. Set `USE_GEMINI=1`
-
-Without Gemini configured, the code uses a mock LLM for testing.
-
-### 4) Verify setup
-
-```bash
-pytest tests/test_paper_starter.py -q
-python -m ai_in_loop.cli analyze "https://arxiv.org/abs/1706.03762"
-```
-
-**Note:** Only run the starter tests initially. The full test suite (`pytest -q`) includes Activity 1 tests that will fail until you complete the assignment.
-
-## Returning to Work
-
-Activate your venv before working:
-
-**macOS / Linux**
-```bash
-source .venv/bin/activate
-```
-
-**Windows (PowerShell)**
 ```powershell
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install -e .
 ```
 
----
-
-## CLI Commands
-
-The CLI provides two commands:
-
-- **`analyze`** - Process a paper from an arXiv URL or DOI
-  - `--format`, `-f`: Output format (`json` or `markdown`, default: `markdown`)
-  - `--verbose`, `-v`: Show detailed progress information
-  - `--output`, `-o`: Write output to file instead of stdout (Activity 1)
-
-- **`visualize`** - Generate a PNG image of the workflow graph
+Copy the example environment file:
 
 ```bash
-# Analyze a paper (arXiv URL)
-python -m ai_in_loop.cli analyze "https://arxiv.org/abs/1706.03762"
+cp .env.example .env
+```
 
-# Analyze a paper (DOI) - after Activity 1
-python -m ai_in_loop.cli analyze "https://doi.org/10.1038/nature12373"
+On Windows PowerShell:
 
-# Output as JSON
-python -m ai_in_loop.cli analyze "https://arxiv.org/abs/1706.03762" --format json
+```powershell
+Copy-Item .env.example .env
+```
 
-# Show verbose progress
-python -m ai_in_loop.cli analyze "https://arxiv.org/abs/1706.03762" --verbose
+## Configuration
 
-# Write output to file - after Activity 1
-python -m ai_in_loop.cli analyze "https://arxiv.org/abs/1706.03762" --format json --output result.json
+To use Gemini, set the following values in `.env`:
 
-# Generate workflow visualization
+```dotenv
+USE_GEMINI=1
+GEMINI_API_KEY=your-api-key
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_TEMPERATURE=0.7
+```
+
+With `USE_GEMINI=0`, or when no API key is available, the application uses the
+deterministic mock model.
+
+| Variable | Default | Description |
+|---|---|---|
+| `USE_GEMINI` | `0` | Use Gemini when set to `1`, `true`, or `yes` |
+| `GEMINI_API_KEY` | empty | Google AI Studio API key |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used for conversion |
+| `GEMINI_TEMPERATURE` | `0.7` | Model generation temperature |
+| `GEMINI_THINKING_BUDGET` | `0` | Optional thinking budget for Gemini 2.5 models |
+| `GEMINI_THINKING_LEVEL` | `none` | Optional thinking level for Gemini 3+ models |
+
+Never commit `.env` or API keys.
+
+## Usage
+
+### Convert One File
+
+```bash
+python -m ai_in_loop.cli convert inputs/basic_proof.tex
+```
+
+Show workflow warnings and model information:
+
+```bash
+python -m ai_in_loop.cli convert inputs/basic_proof.tex --verbose
+```
+
+Provide additional conversion guidance:
+
+```bash
+python -m ai_in_loop.cli convert inputs/basic_proof.tex \
+  --extra-instructions "Preserve theorem numbering and labels"
+```
+
+The default output location is `outputs/`. A successful conversion produces:
+
+```text
+outputs/basic_proof.xml
+```
+
+If the workflow cannot safely complete the conversion, it produces:
+
+```text
+outputs/basic_proof.review.txt
+```
+
+### Batch Conversion
+
+Convert every `.tex` file in `inputs/`:
+
+```bash
+python -m ai_in_loop.cli batch
+```
+
+Use another input directory or file pattern:
+
+```bash
+python -m ai_in_loop.cli batch \
+  --input-dir path/to/documents \
+  --pattern "*.tex" \
+  --verbose
+```
+
+The batch summary distinguishes successful XML outputs, manual-review outputs,
+and failed files. The current batch default targets `.tex`; use `--pattern` to
+select another supported extension.
+
+### Visualize the Graph
+
+```bash
 python -m ai_in_loop.cli visualize workflow.png
 ```
 
----
+PNG rendering may require network access to the Mermaid rendering service. If
+rendering fails, the command writes a Mermaid `.mmd` file instead.
 
-## Environment Variables
+## Validation and Routing
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `USE_GEMINI` | `0` | Set to `1` to use Gemini API |
-| `GEMINI_API_KEY` | - | Required when USE_GEMINI=1 |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Model to use |
-| `GEMINI_TEMPERATURE` | `0.7` | Temperature for generation |
-| `API_EMAIL` | `student@example.edu` | Your email for API identification (Unpaywall, CrossRef) |
-| `SEMANTIC_SCHOLAR_API_KEY` | - | Optional API key for higher rate limits |
+After model conversion, the workflow parses the generated XML and checks that
+its root matches the inferred PreTeXt document type.
 
----
+Possible outcomes:
 
-## APIs Used
+- **Pass:** Save the generated XML.
+- **Retry:** Run one additional conversion attempt with the unresolved issues
+  included in the prompt.
+- **Fallback:** Generate a manual-review report.
 
-The paper analyzer uses these academic APIs:
+Examples of fallback conditions include malformed XML, unsupported nesting, or
+other issues that the current workflow does not consider safe to retry.
 
-| API | Purpose |
-|-----|---------|
-| [Semantic Scholar](https://api.semanticscholar.org/) | Primary metadata source, published DOIs |
-| [CrossRef](https://api.crossref.org/) | DOI metadata (fallback) |
-| [arXiv](https://arxiv.org/help/api/) | arXiv paper metadata (fallback) |
-| [Unpaywall](https://unpaywall.org/products/api) | Open access full text links |
-
-No API keys are required for basic usage, but rate limits apply.
-
----
-
-## How the Workflow Works
-
-### Metadata Fetching
-
-The workflow fetches paper metadata using a cascading API strategy:
-
-1. **Semantic Scholar** is tried first (primary source)
-   - Returns title, authors, venue, year, abstract
-   - Often includes published DOI for arXiv preprints
-   - Provides external IDs (arXiv ID, DOI, etc.)
-
-2. **CrossRef enhancement** (when DOI is available)
-   - If Semantic Scholar succeeds and returns a DOI, CrossRef is queried
-   - CrossRef data is publisher-provided and authoritative for published papers
-   - CrossRef values replace Semantic Scholar values when present (title, authors, venue, year, abstract)
-
-3. **Fallback sources** (when Semantic Scholar fails)
-   - For arXiv papers: arXiv API
-   - For DOI papers: CrossRef
-
-This strategy ensures we get the best available metadata: Semantic Scholar's comprehensive coverage combined with CrossRef's authoritative publisher data when available.
-
-### Full-Text Discovery and Routing
-
-**Starter Code (arXiv only):**
-```
-parse_input -> fetch_metadata_apis -> fetch_full_text -> [has_metadata?] -> ...
-```
-- Only handles arXiv URLs
-- Always attempts to fetch full text from arXiv PDF
-- No `input_type` or `full_text_url` state fields
-
-**Full Code (after Activity 1):**
-```
-parse_input -> fetch_metadata_apis -> find_full_text -> [route_by_fulltext] -> ...
-```
-- Handles both arXiv URLs and DOIs
-- `find_full_text` queries Unpaywall for open access PDFs
-- Three-way routing based on full-text availability:
-  - **Full text available** → fetch and summarize
-  - **No full text, has metadata** → citation-only output
-  - **No full text, no metadata** → warning about incomplete results
-
-The routing uses two functions that work together:
-- `route_by_fulltext()` - checks if `full_text_url` exists
-- `route_no_fulltext()` - when no full text, checks if metadata exists
-
-This allows the workflow to gracefully handle paywalled papers (metadata only) and invalid inputs (warning).
-
----
+Validation is currently a basic structural check. Full validation against the
+official PreTeXt schema and build tooling is planned.
 
 ## Testing
 
+Run the complete test suite:
+
 ```bash
-# Run all tests
-pytest
-
-# Run starter tests only
-pytest tests/test_paper_starter.py -v
-
-# Run full tests (tests Activity 1 extensions)
-pytest tests/test_paper_full.py -v
-
-# Verify submission requirements
-python tests/verify_submission.py
+python -m pytest -q
 ```
+
+The tests use the deterministic mock model and do not require network access or
+a Gemini key. The included smoke fixture is:
+
+```text
+inputs/basic_proof.tex
+```
+
+It contains article metadata, a section, a theorem and proof, display math, and
+a label/reference pair.
+
+## Project Layout
+
+```text
+ai_in_loop/
+  cli.py          Command-line interface
+  config.py       Environment-based configuration
+  graph.py        LangGraph construction and entry point
+  llm.py          Gemini and deterministic mock model setup
+  nodes.py        Extraction, analysis, conversion, validation, and output nodes
+  state.py        Shared workflow state schema
+inputs/
+  basic_proof.tex Minimal conversion fixture
+outputs/          Generated XML and review reports
+tests/            Workflow and CLI tests
+TODO.md           Design considerations and development roadmap
+```
+
+## Current Scope
+
+- The simplest single-file LaTeX workflow is functional.
+- Multi-file LaTeX projects using `\input` or `\include` are detected but are
+  not yet expanded.
+- The converter currently sends a limited source sample to the model, so large
+  documents need a future chunking and assembly strategy.
+- XML validation does not yet guarantee full PreTeXt schema compliance.
+- Complex graphics, bibliographies, algorithms, custom environments, and some
+  package-specific behavior may require review.
+- Generated files are written relative to the directory where the CLI is run.
+
+See [TODO.md](TODO.md) for the detailed architecture and feature roadmap.
+
+## Privacy
+
+When Gemini is enabled, document content is sent to the configured external
+model provider. Use the mock mode for offline graph testing, and do not submit
+sensitive documents without considering the provider's data-handling terms.
