@@ -18,6 +18,8 @@ uv.lock
 # Logs / outputs
 logs/
 *.log
+render/build/
+render/preview.ptx
 
 # OS / editor
 .DS_Store
@@ -25,3 +27,7 @@ logs/
 
 # Generated workflow visualizations (keep workflow_before.png and workflow_after.png for submission)
 workflow.png
+
+# other things for now
+outputs/
+inputs/

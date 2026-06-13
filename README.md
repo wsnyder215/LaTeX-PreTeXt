@@ -207,6 +207,52 @@ python -m ai_in_loop.cli visualize workflow.png
 PNG rendering may require network access to the Mermaid rendering service. If
 rendering fails, the command writes a Mermaid `.mmd` file instead.
 
+### Render Generated PreTeXt
+
+The `render/project.ptx` manifest and `scripts/render_pretext.py` helper provide
+HTML and PDF build targets for generated XML files. PreTeXt is installed in the
+project virtual environment.
+
+```bash
+source .venv/bin/activate
+```
+
+Build the default `outputs/basic_proof.xml` as HTML:
+
+```bash
+python scripts/render_pretext.py outputs/basic_proof.xml
+```
+
+The helper validates the XML and adds the outer `<pretext>` element required by
+the official build tool when a generated document begins directly with
+`<article>` or `<book>`. The entry page is written to
+`render/build/html/index.html`.
+
+To serve the built HTML locally:
+
+```bash
+cd render
+pretext view web --no-launch
+```
+
+Open the URL printed by that command in VS Code's **Simple Browser**. Keep the
+LaTeX Workshop PDF preview in another editor group for side-by-side comparison.
+
+To render a different generated file, pass its path:
+
+```bash
+python scripts/render_pretext.py outputs/another_document.xml
+```
+
+For PDF output:
+
+```bash
+python scripts/render_pretext.py outputs/basic_proof.xml --format pdf
+```
+
+PDF builds require a working TeX installation. HTML builds are generally the
+quickest way to inspect generated PreTeXt.
+
 ## Validation and Routing
 
 After model conversion, the workflow parses the generated XML and checks that
