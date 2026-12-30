@@ -25,9 +25,8 @@ START
   -> END
 ```
 
-The active workflow is file based. LaTeX and a narrow born-digital PDF path are
-functional. DOCX, PPTX, notebook, and unknown inputs now terminate with an
-explicit failed status until dedicated extractors are implemented.
+The active workflow accepts single-file LaTeX, simple text PDFs, DOCX, PPTX,
+and version 4 notebooks. See the README support table for review conditions.
 
 ## Baseline Prerequisites
 
@@ -160,8 +159,7 @@ START
 - [x] Use extension and magic-byte detection together rather than treating all
   unknown bytes as office documents.
 - [x] Reject unsupported formats with a clear status before normalization.
-- [ ] Distinguish DOCX, PPTX, XLSX, ZIP archives, and notebooks, which are all
-  ZIP-based formats.
+- [x] Validate DOCX and PPTX Office packages and parse notebooks as JSON.
 - [x] Preserve bytes until the selected extractor decides how to decode them.
 - [ ] Detect common text encodings rather than silently treating every failure
   as Latin-1.
@@ -173,14 +171,11 @@ START
 - [ ] Decide whether scanned PDFs require OCR and whether OCR is in scope.
 - [x] Document that PDF conversion reconstructs structure and may be less
   faithful than source-based conversion.
-- [ ] Implement DOCX extraction for headings, paragraphs, equations, tables,
-  lists, footnotes, links, and embedded media.
-- [ ] Implement PPTX extraction for slide titles, text boxes, notes, images,
-  equations, and reading order.
-- [ ] Implement notebook extraction for Markdown, code cells, outputs, math,
-  images, and execution metadata.
-- [ ] Add format-specific DOCX, PPTX, and notebook extractor nodes as those
-  formats become supported.
+- [x] Extract Word paragraphs, headings, lists, tables, native math, links, and notes.
+- [x] Extract slide text, native math, tables, and speaker notes in presentation order.
+- [x] Extract notebook Markdown, code, raw cells, and saved textual outputs.
+- [x] Route these inputs through model conversion, validation, and review.
+- [ ] Package embedded media and convert rich notebook outputs with accessible descriptions.
 - [x] Add unsupported-format and extraction-failure terminal paths.
 
 ## LaTeX Parsing and Normalization
@@ -500,8 +495,7 @@ START
 ### Phase 5: Additional Input Formats
 
 - Choose and implement the format-neutral intermediate representation.
-- Add PDF, DOCX, PPTX, and notebook extractors one at a time with dedicated
-  fixtures and documented fidelity limits.
+- Extend the existing readers with media handling and larger real-world fixtures.
 
 ### Phase 6: Interactive and Production Features
 

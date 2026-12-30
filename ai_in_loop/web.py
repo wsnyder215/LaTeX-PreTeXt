@@ -10,7 +10,7 @@ from .config import Config
 from .graph import convert_doc
 
 
-SUPPORTED_UPLOAD_TYPES = ("tex", "pdf")
+SUPPORTED_UPLOAD_TYPES = ("tex", "pdf", "docx", "pptx", "ipynb")
 
 
 class ConversionArtifact(TypedDict):
@@ -37,7 +37,7 @@ def convert_upload(
     safe_name = Path(filename.replace("\\", "/")).name
     suffix = Path(safe_name).suffix.lower()
     if suffix.lstrip(".") not in SUPPORTED_UPLOAD_TYPES:
-        raise ValueError("Only .tex and .pdf uploads are currently supported.")
+        raise ValueError("Supported uploads: " + ", ".join("." + ext for ext in SUPPORTED_UPLOAD_TYPES))
     if not data:
         raise ValueError(f"{safe_name} is empty.")
 

@@ -12,8 +12,8 @@ load_dotenv()
 st.set_page_config(page_title="Convert teaching materials to PreTeXt")
 st.title("Convert teaching materials to PreTeXt")
 st.write(
-    "Upload a single-file LaTeX document or a single-column PDF with selectable text. "
-    "You can upload several independent documents together."
+    "Upload a Word document, PowerPoint deck, Jupyter notebook, single-file LaTeX document, or text PDF. "
+    "Slide speaker notes and saved notebook outputs are included."
 )
 
 cfg = Config.from_env()
@@ -28,7 +28,7 @@ else:
     st.caption(f"Conversion sends extracted content and your guidance to Google Gemini ({cfg.gemini_model}).")
 
 uploaded_files = st.file_uploader(
-    "Choose LaTeX (.tex) or PDF (.pdf) files",
+    "Choose files (.docx, .pptx, .ipynb, .tex, .pdf)",
     type=list(SUPPORTED_UPLOAD_TYPES),
     accept_multiple_files=True,
     help="For a multi-file LaTeX project, combine the chapters first. "

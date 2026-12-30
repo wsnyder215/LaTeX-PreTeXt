@@ -24,6 +24,8 @@ from .constants import (
     _VALIDATION_FLAGS,
 )
 from .llm import get_text
+from .notebook_extraction import extract_notebook
+from .office_extraction import extract_docx, extract_pptx
 from .pdf_extraction import extract_pdf_document, flatten_pdf_text
 from .pretext_xml import XML_ID, normalize_xml_ids
 from .state import TextState, WorkflowIssue
@@ -67,20 +69,36 @@ def _append_issue(state: "TextState", issue: WorkflowIssue) -> list[WorkflowIssu
     return issues
 
 
+STRUCTURED_READERS = {"docx": extract_docx, "pptx": extract_pptx, "ipynb": extract_notebook}
+
+_FORMAT_GUIDANCE = {
+    "docx": "Use headings and outline levels to nest sections. Preserve run order, emphasis, links, "
+            "list levels and numbering, table rows and spans, and footnote/endnote references and bodies. "
+            "Translate Office Math equation trees to equivalent TeX in PreTeXt math elements.",
+    "pptx": "Make a readable article with one titled section per slide in the supplied order. "
+            "Use slide numbers for missing titles. Preserve text-box order, list levels, tables, links, "
+            "and equations. Label speaker notes separately within the corresponding slide section.",
+    "ipynb": "Preserve cell order. Convert Markdown headings, lists, links, and TeX math to semantic "
+             "PreTeXt. Preserve raw material, code indentation and line breaks verbatim. Put saved outputs "
+             "after their code and distinguish streams, results, and errors. MIME representations of a "
+             "result are alternatives. Do not execute, simulate, correct, or invent code or outputs.",
+}
+
+
 def _detect_input_format(state: "TextState") -> str:
     """Detect the supported input format using extension and content markers."""
     doc_name = str(state.get("doc_name") or "")
     suffix = Path(doc_name).suffix.lower()
     doc = state.get("doc")
 
+    if suffix[1:] in STRUCTURED_READERS:
+        return suffix[1:]
     if isinstance(doc, bytes) and doc.startswith(b"%PDF"):
         return "pdf"
     if suffix == ".tex":
         return "latex"
     if suffix == ".pdf":
         return "unsupported"
-    if suffix in {".docx", ".pptx", ".ipynb"}:
-        return suffix.removeprefix(".")
     if suffix:
         return "unsupported"
 
@@ -95,13 +113,11 @@ def _detect_input_format(state: "TextState") -> str:
 
 def route_by_input(
     state: "TextState",
-) -> Literal["latex_extractor", "pdf_extractor", "unsupported_input"]:
-    """Route to appropriate extractor based on document type.
-    
-    DOCX, PPTX, and notebook formats are recognized but intentionally routed to
-    an explicit unsupported terminal until dedicated extractors exist.
-    """
+) -> Literal["latex_extractor", "pdf_extractor", "structured_extractor", "unsupported_input"]:
+    """Select the extractor for the source format."""
     input_format = _detect_input_format(state)
+    if input_format in STRUCTURED_READERS:
+        return "structured_extractor"
     if input_format == "latex":
         return "latex_extractor"
     if input_format == "pdf":
@@ -112,11 +128,7 @@ def route_by_input(
 def unsupported_input(state: "TextState") -> "TextState":
     """Terminate unsupported formats with an explicit failed status."""
     input_format = _detect_input_format(state)
-    message = (
-        f"Input format {input_format!r} is recognized but not implemented."
-        if input_format in {"docx", "pptx", "ipynb"}
-        else "The input format is unsupported or does not match its file extension."
-    )
+    message = "The input format is unsupported or does not match its file extension."
     issue = _issue(
         "unsupported_input_format",
         "error",
@@ -430,16 +442,54 @@ def pdf_extractor(state: "TextState") -> "TextState":
         }
 
 
-def route_after_pdf_extraction(
+def structured_extractor(state: TextState) -> TextState:
+    """Read Office or notebook content without invoking a model or executing source."""
+    fmt = _detect_input_format(state)
+    base = {**state, "input_format": fmt, "doc_type": fmt, "pretext_doc_type": "article"}
+    try:
+        model, findings = STRUCTURED_READERS[fmt](state["doc"])
+        if not model.get("title"):
+            model["fallback_title"] = Path(state.get("doc_name") or fmt).stem
+        source = json.dumps(model, ensure_ascii=False, separators=(",", ":"))
+    except Exception as exc:
+        reason = f"Could not read the {fmt.upper()} file. {exc}"
+        code = f"{fmt}_extraction_failed"
+        return {
+            **base, "extraction_status": "failed", "failure_reason": reason,
+            "issues": _append_issue(state, _issue(code, "error", reason, "structured_extractor")),
+            "content_flags": [*state.get("content_flags", []), code],
+            "warnings": [*state.get("warnings", []), reason],
+        }
+
+    issues = [_issue("source_needs_review", "warning", message, "structured_extractor")
+              for message in findings]
+    limit = state.get("max_document_model_chars", 60000)
+    if len(source) > limit:
+        message = f"The extracted {fmt.upper()} has {len(source)} characters. Split the file into smaller lessons (limit {limit})."
+        issues.append(_issue("input_too_large", "warning", message, "structured_extractor"))
+    return {
+        **base, "document_model": model, "doc_text": source,
+        "extraction_status": "review_required" if issues else "success",
+        "issues": [*state.get("issues", []), *issues],
+        "content_flags": list(dict.fromkeys([*state.get("content_flags", []), *(i["code"] for i in issues)])),
+        "warnings": [*state.get("warnings", []), *(i["message"] for i in issues)],
+    }
+
+
+def route_after_document_extraction(
     state: "TextState",
 ) -> Literal["analyze", "fallback", "failed"]:
-    """Route supported digital PDFs onward and unsupported PDFs to review."""
+    """Route extracted documents onward or stop for review or extraction failure."""
     extraction_status = state.get("extraction_status")
     if extraction_status == "success":
         return "analyze"
     if extraction_status == "review_required":
         return "fallback"
     return "failed"
+
+
+# Retain the original entry point for callers routing PDF extraction results.
+route_after_pdf_extraction = route_after_document_extraction
 
 
 def pdf_structure_analyzer(state: "TextState") -> "TextState":
@@ -873,8 +923,8 @@ def pretext_converter(state: "TextState", *, llm: BaseChatModel | None = None) -
     max_latex_chars = state.get("max_latex_chars", 15000)
     max_pdf_model_chars = state.get("max_pdf_model_chars", 60000)
     
-    if doc_type == "pdf" and not document_model:
-        message = "pretext_converter: no extracted PDF document model to convert"
+    if doc_type != "latex" and not document_model:
+        message = f"pretext_converter: no extracted {doc_type} document model to convert"
         warnings.append(message)
         issues.append(
             _issue(
@@ -894,7 +944,7 @@ def pretext_converter(state: "TextState", *, llm: BaseChatModel | None = None) -
             "warnings": warnings,
         }
 
-    if doc_type != "pdf" and not extracted_latex:
+    if doc_type == "latex" and not extracted_latex:
         message = "pretext_converter: no extracted_latex to convert"
         warnings.append(message)
         issues.append(
@@ -915,7 +965,7 @@ def pretext_converter(state: "TextState", *, llm: BaseChatModel | None = None) -
             "warnings": warnings,
         }
 
-    if doc_type != "pdf" and len(extracted_latex) > max_latex_chars:
+    if doc_type == "latex" and len(extracted_latex) > max_latex_chars:
         message = (
             f"LaTeX input has {len(extracted_latex)} characters, exceeding the "
             f"single-pass limit of {max_latex_chars}; chunking is not implemented."
@@ -1051,6 +1101,19 @@ Extracted PDF document model:
 ```json
 {model_json}
 ```
+
+Return the complete PreTeXt XML document:"""
+    elif doc_type in STRUCTURED_READERS:
+        prompt = f"""You are a {doc_type.upper()}-to-PreTeXt conversion expert.
+Convert the supplied structured source to a complete PreTeXt document.
+Use a <pretext> root containing one <article> document with a non-empty title. Use the source
+title or first heading when available, otherwise use fallback_title.
+{_FORMAT_GUIDANCE[doc_type]}
+Preserve all educational content, including inline and display LaTeX math. Use <m> for inline
+math and <me> or <md> for displays. Escape XML text and attributes. Return only well-formed XML.
+{instruction_guidance}{retry_guidance}
+Extracted source (JSON):
+{state["doc_text"]}
 
 Return the complete PreTeXt XML document:"""
     else:
@@ -1563,9 +1626,12 @@ def human_flag(state: "TextState") -> "TextState":
     source_label = (
         "EXTRACTED PDF TEXT"
         if state.get("doc_type") == "pdf"
-        else "EXTRACTED LATEX SOURCE"
+        else f"EXTRACTED {(state.get('doc_type') or 'latex').upper()} SOURCE"
     )
     
+    if state.get("doc_type") in STRUCTURED_READERS and state.get("document_model"):
+        extracted_source = json.dumps(state["document_model"], ensure_ascii=False, indent=2)
+
     if not doc_name:
         message = "human_flag: no doc_name for review report filename"
         warnings.append(message)
@@ -1657,7 +1723,7 @@ def human_flag(state: "TextState") -> "TextState":
             *(
                 ["For PDF files, use an editable source when available. Check reading order, equations, and figures against the original."]
                 if state.get("doc_type") == "pdf"
-                else ["For LaTeX files, check included files, labels, citations, and custom environments."]
+                else ["Check the reported locations, equations, notes, and media against the original file."]
             ),
             "",
             source_label,

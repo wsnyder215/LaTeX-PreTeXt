@@ -22,6 +22,7 @@ class Config:
     max_latex_chars: int = 15000
     max_pdf_model_chars: int = 60000
     max_retries: int = 1
+    max_document_model_chars: int = 60000
 
     @staticmethod
     def from_env() -> "Config":
@@ -37,6 +38,7 @@ class Config:
             API_EMAIL: Email for API identification (Unpaywall, CrossRef)
             MAX_LATEX_CHARS: Maximum LaTeX characters sent in one conversion
             MAX_PDF_MODEL_CHARS: Maximum serialized PDF model size
+            MAX_DOCUMENT_MODEL_CHARS: Maximum serialized Office or notebook model size
             MAX_RETRIES: Additional semantic repair attempts
         """
         use_gemini = os.getenv("USE_GEMINI", "0").strip() in {"1", "true", "TRUE", "yes", "YES"}
@@ -111,5 +113,6 @@ class Config:
             api_email=api_email,
             max_latex_chars=positive_int("MAX_LATEX_CHARS", 15000),
             max_pdf_model_chars=positive_int("MAX_PDF_MODEL_CHARS", 60000),
+            max_document_model_chars=positive_int("MAX_DOCUMENT_MODEL_CHARS", 60000),
             max_retries=positive_int("MAX_RETRIES", 1, allow_zero=True),
         )

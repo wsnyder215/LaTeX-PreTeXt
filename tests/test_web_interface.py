@@ -14,7 +14,7 @@ def test_mixed_batch_keeps_distinct_results_across_reruns(tmp_path, monkeypatch)
     files = []
 
     def uploader(*args, **kwargs):
-        assert set(kwargs["type"]) == {"tex", "pdf"}
+        assert set(kwargs["type"]) == {"tex", "pdf", "pptx", "docx", "ipynb"}
         return files
 
     monkeypatch.setattr(st, "file_uploader", uploader)

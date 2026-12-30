@@ -52,7 +52,7 @@ def _model_label(cfg: Config) -> str:
 def convert(
     input_file: str = typer.Argument(
         ...,
-        help="Path to a supported source file (.tex or simple born-digital .pdf)",
+        help="Path to a supported source file (.tex, .pdf, .docx, .pptx, .ipynb)",
     ),
     extra_instructions: Optional[str] = typer.Option(
         None,
@@ -188,7 +188,7 @@ def batch(
         "inputs",
         "--input-dir",
         "-i",
-        help="Directory containing LaTeX files to convert",
+        help="Directory containing source files to convert",
     ),
     output_dir: str = typer.Option(
         "outputs",
@@ -215,7 +215,7 @@ def batch(
         help="Show detailed progress for each file",
     ),
 ) -> None:
-    """Batch convert all LaTeX files in a directory.
+    """Batch convert matching source files in a directory.
 
     Processes all files matching the pattern in input_dir and saves
     converted XML files (or review reports) to output_dir.

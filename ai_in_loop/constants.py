@@ -31,6 +31,10 @@ _FLAGGED_PACKAGES = {
 }
 
 CONTENT_FLAGS = {
+    "source_needs_review",
+    "docx_extraction_failed",
+    "pptx_extraction_failed",
+    "ipynb_extraction_failed",
     # structure_analyzer
     "unresolved_ref",
     "unresolved_include",

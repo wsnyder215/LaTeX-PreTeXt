@@ -338,7 +338,7 @@ def test_custom_output_directory_is_honored(tmp_path):
     assert expected.exists()
 
 
-def test_unsupported_input_has_explicit_failed_status(tmp_path):
+def test_invalid_word_package_has_explicit_failed_status(tmp_path):
     result = convert_doc(
         doc=b"PK\x03\x04not-a-real-docx",
         extra_instructions=None,
@@ -350,8 +350,8 @@ def test_unsupported_input_has_explicit_failed_status(tmp_path):
     assert result["status"] == "failed"
     assert result["input_format"] == "docx"
     assert result["output_path"] is None
-    assert "not implemented" in result["failure_reason"]
-    assert "unsupported_input_format" in result["content_flags"]
+    assert "Could not read the DOCX" in result["failure_reason"]
+    assert "docx_extraction_failed" in result["content_flags"]
 
 
 def test_pdf_magic_bytes_override_an_unhelpful_extension(tmp_path):
@@ -526,7 +526,7 @@ def test_upload_rejects_unsupported_file_type():
             cfg=_mock_config(),
         )
     except ValueError as exc:
-        assert "Only .tex and .pdf" in str(exc)
+        assert "Supported uploads" in str(exc)
     else:
         raise AssertionError("Unsupported upload should have raised ValueError")
 
@@ -669,7 +669,7 @@ def test_external_figure_is_named_in_review_report(tmp_path):
     assert "slope.pdf" in result["warnings"][-1]
 
 
-def test_remaining_formats_stop_before_conversion(tmp_path):
+def test_malformed_and_unsupported_formats_stop_before_conversion(tmp_path):
     for suffix in ("docx", "pptx", "ipynb", "doc", "ppt"):
         result = convert_doc(b"example", None, f"lesson.{suffix}", _mock_config(), str(tmp_path))
         expected = suffix if suffix in {"docx", "pptx", "ipynb"} else "unsupported"

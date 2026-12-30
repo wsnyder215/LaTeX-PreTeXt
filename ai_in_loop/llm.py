@@ -45,10 +45,7 @@ class MockChatModel(BaseChatModel):
         """Check whether the prompt requests source-to-PreTeXt conversion."""
         lower = text.lower()
         return (
-            (
-                "latex-to-pretext conversion expert" in lower
-                or "pdf-to-pretext conversion expert" in lower
-            )
+            "-to-pretext conversion expert" in lower
             and "return the complete pretext xml document" in lower
         )
 

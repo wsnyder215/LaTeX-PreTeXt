@@ -16,7 +16,9 @@ the document-to-PreTeXt converter described here.
 |---|---|
 | LaTeX (`.tex`) | Converts a single source file. Detected chapter includes, external figures, and bibliography files produce a review report naming the dependencies. |
 | PDF (`.pdf`) | Converts simple, single-column PDFs with selectable text. Detected scans, columns, embedded images, and vector drawings go to review. Password-protected or unreadable files fail with a reason. |
-| Word (`.docx`), PowerPoint (`.pptx`), Jupyter (`.ipynb`) | The workflow recognizes these formats. Their extractors still need to be implemented. |
+| Word (`.docx`) | Converts body paragraphs, headings, lists, links, native Word equations, tables, and footnotes/endnotes in reading order. Drawings, tracked edits, and content in headers, footers, or comments go to review. |
+| PowerPoint (`.pptx`) | Converts decks to a reading handout with a section per slide. The model receives slide titles, text in saved shape order, list levels, tables, native equations, and speaker notes. Detected pictures, charts, diagrams, animations, hidden slides, and custom master artwork go to review. |
+| Jupyter (`.ipynb`) | Reads version 4 notebooks, including Markdown with LaTeX, raw cells, code, and saved text, math, stream, and error outputs. Attachments, images, widgets, and HTML outputs go to review. Notebook code is read as text and never executed. |
 | Older Word (`.doc`), PowerPoint (`.ppt`), other extensions | Unsupported. |
 
 After setup, run `python -m streamlit run app.py` to open the uploader.
@@ -27,9 +29,7 @@ and figure descriptions with the original.
 ## Features
 
 - Converts individual source files through a LangGraph workflow.
-- Supports single-file LaTeX and a narrow born-digital PDF path.
-- Rejects recognized but unimplemented DOCX, PPTX, and notebook inputs with an
-  explicit failed status.
+- Supports single-file LaTeX, simple text PDFs, Word, PowerPoint, and Jupyter.
 - Detects LaTeX document classes, packages, macros, sections, environments,
   references, and several potentially difficult constructs.
 - Uses Gemini for semantic conversion when configured.
@@ -52,7 +52,8 @@ START
 route_by_input
   |-- LaTeX -> latex_extractor -> normalization -> structure_analyzer --|
   |-- PDF -> pdf_extractor -> pdf_structure_analyzer -------------------|
-  `-- unsupported/unfinished formats -> failed --------------------------> END
+  |-- Word, PowerPoint, Jupyter -> structured_extractor ----------------|
+  `-- unsupported formats            -> failed --------------------------> END
                                                                         v
                                                                pretext_converter
                                 |
@@ -71,8 +72,8 @@ route_by_input
                         END
 ```
 
-LaTeX and PDF inputs use separate extraction and analysis paths, then converge
-at PreTeXt conversion and validation. PDF support is intentionally narrow:
+The format-specific readers feed the shared conversion and validation workflow.
+PDF support is intentionally narrow:
 born-digital, single-column documents with embedded text and no images. Scans,
 detected multi-column layouts, vector drawings, and image-bearing PDFs produce
 a manual review report. Password-protected or unreadable PDFs fail at extraction.
@@ -136,6 +137,9 @@ On Windows PowerShell:
 Copy-Item .env.example .env
 ```
 
+Office uploads are limited to 4096 package parts and 64 MiB of uncompressed
+package content. For larger files, export a chapter or a smaller slide deck.
+
 ## Configuration
 
 To use Gemini, set the following values in `.env`:
@@ -160,6 +164,7 @@ deterministic mock model.
 | `GEMINI_THINKING_LEVEL` | `none` | Optional thinking level for Gemini 3+ models |
 | `MAX_LATEX_CHARS` | `15000` | Maximum LaTeX characters accepted by the current single-pass converter |
 | `MAX_PDF_MODEL_CHARS` | `60000` | Maximum serialized PDF model size accepted in one conversion |
+| `MAX_DOCUMENT_MODEL_CHARS` | `60000` | Maximum serialized Word, PowerPoint, or notebook content per conversion. Larger lessons go to review. |
 | `MAX_RETRIES` | `1` | Additional validation-driven repair attempts |
 
 Never commit `.env` or API keys.
@@ -240,7 +245,8 @@ python -m ai_in_loop.cli batch \
 
 The batch summary distinguishes successful XML outputs, manual-review outputs,
 and failed files. The current batch default targets `.tex`; use `--pattern` to
-select another supported extension. Within a batch, same-stem inputs receive
+select another supported extension, such as `--pattern "*.pptx"`. Use `--pattern "*"`
+for a directory containing a mixture of supported files. Within a batch, same-stem inputs receive
 separate directories under `by-source/` named for the relative source paths.
 
 ### Streamlit Interface
@@ -251,7 +257,7 @@ Launch the browser interface from the repository root:
 streamlit run app.py
 ```
 
-The app accepts one or more `.tex` or `.pdf` files. Every successful conversion
+The app accepts one or more `.tex`, `.pdf`, `.docx`, `.pptx`, or `.ipynb` files. Every successful conversion
 has its own directory under `outputs/` so uploads with identical names stay
 separate. The latest batch keeps its XML downloads, review reports, and any file
 errors visible while you use the page. The interface uses the same `.env`
@@ -357,8 +363,11 @@ Run the complete test suite:
 python -m pytest -q
 ```
 
-The tests use the deterministic mock model and do not require network access or
-a Gemini key. PDF fixtures are generated in memory so a clean checkout does not
+The default suite runs offline. It creates Word documents, presentations, and notebooks,
+checks the extracted source, and exercises the upload, CLI, validation, and review paths.
+To also test source-specific XML from your configured Gemini account, run
+`RUN_LIVE_GEMINI=1 python -m pytest -q tests/test_structured_conversions.py -k live_gemini`.
+These three optional checks send only generated test fixtures. PDF fixtures are generated in memory so a clean checkout does not
 depend on ignored build artifacts. The included LaTeX smoke fixture is:
 
 ```text
@@ -401,7 +410,7 @@ TODO.md           Design considerations and development roadmap
 ## Intermediate Representation Direction
 
 The current implementation intentionally uses cleaned LaTeX for `.tex` inputs
-and a page-aware document model for PDFs. This is a temporary, practical split.
+and ordered document models for PDFs, Word files, slide decks, and notebooks.
 
 The intended users are educators and researchers converting existing
 publications and instructional material with minimal manual cleanup. Those
@@ -417,6 +426,7 @@ See [TODO.md](TODO.md) for the detailed architecture and feature roadmap.
 
 ## Privacy
 
-When Gemini is enabled, document content is sent to the configured external
+When Gemini is enabled, extracted content (including speaker notes and saved
+notebook outputs) is sent to the configured external
 model provider. Use the mock mode for offline graph testing, and do not submit
 sensitive documents without considering the provider's data-handling terms.

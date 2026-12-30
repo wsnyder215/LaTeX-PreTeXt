@@ -258,17 +258,14 @@ When you run `convert` or `batch`, the file goes through this pipeline:
 START
   ↓
 route_by_input [Detect file type]
-  ├→ latex_extractor (for .tex files)
-  ├→ pdf_extractor (for .pdf files)
-  └→ unsupported_input (for .docx, .pptx, .ipynb)
+  ├→ latex_extractor → normalization → structure_analyzer
+  ├→ pdf_extractor → pdf_structure_analyzer
+  ├→ structured_extractor (Word, PowerPoint, notebooks)
+  └→ unsupported_input → END
   ↓
-normalization [Extract packages, macros, doc class]
+pretext_converter → validate_pretext
   ↓
-structure_analyzer [Find sections, environments, detect issues]
-  ↓
-pretext_converter [LLM converts LaTeX → PreTeXt XML]
-  ↓
-route_by_validation [Check conversion quality]
+route_by_validation
   ├→ output_builder [Save .xml file] (pass)
   ├→ pretext_converter [Retry] (retry)
   └→ human_flag [Generate .review.txt] (fallback)

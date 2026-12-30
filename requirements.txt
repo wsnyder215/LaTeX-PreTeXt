@@ -11,6 +11,12 @@ requests>=2.31.0,<3.0.0
 # PDF text extraction
 pymupdf>=1.24.0,<2.0.0
 
+# Word, PowerPoint, and notebook content extraction
+python-docx>=1.2,<2
+python-pptx>=1.0.2,<2
+markdown-it-py>=3,<5
+lxml>=4.9,<7
+
 # Small utilities
 python-dotenv>=1.0.0,<2.0.0
 rich>=13.0.0,<14.0.0

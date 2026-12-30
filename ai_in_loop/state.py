@@ -64,6 +64,7 @@ class TextState(TypedDict, total=False):
     conversion_attempts: int      # Total calls made to the converter node
     max_retries: int              # Additional conversion attempts allowed
     max_latex_chars: int          # Single-pass LaTeX conversion size limit
+    max_document_model_chars: int  # Single-pass Office and notebook limit
     max_pdf_model_chars: int      # Serialized PDF model size limit
 
     # === Validation & Output ===

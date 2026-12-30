@@ -16,7 +16,8 @@ from .nodes import (
     latex_extractor,
     route_after_latex_extraction,
     pdf_extractor,
-    route_after_pdf_extraction,
+    structured_extractor,
+    route_after_document_extraction,
     pdf_structure_analyzer,
     normalization,
     structure_analyzer,
@@ -41,6 +42,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
     # Add nodes
     graph.add_node("latex_extractor", latex_extractor)
     graph.add_node("pdf_extractor", pdf_extractor)
+    graph.add_node("structured_extractor", structured_extractor)
     graph.add_node("pdf_structure_analyzer", pdf_structure_analyzer)
     graph.add_node("unsupported_input", unsupported_input)
     graph.add_node("extraction_failure", extraction_failure)
@@ -67,6 +69,7 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
         {
             "latex_extractor": "latex_extractor",
             "pdf_extractor": "pdf_extractor",
+            "structured_extractor": "structured_extractor",
             "unsupported_input": "unsupported_input",
         },
     )
@@ -79,15 +82,14 @@ def build_graph(cfg: Config) -> CompiledStateGraph:
             "failed": "extraction_failure",
         },
     )
-    graph.add_conditional_edges(
-        "pdf_extractor",
-        route_after_pdf_extraction,
-        {
-            "analyze": "pdf_structure_analyzer",
-            "fallback": "human_flag",
-            "failed": "extraction_failure",
-        },
-    )
+    for extractor, next_node in (
+        ("pdf_extractor", "pdf_structure_analyzer"),
+        ("structured_extractor", "pretext_converter"),
+    ):
+        graph.add_conditional_edges(
+            extractor, route_after_document_extraction,
+            {"analyze": next_node, "fallback": "human_flag", "failed": "extraction_failure"},
+        )
     graph.add_conditional_edges(
         "validate_pretext",
         route_by_validation,
@@ -129,6 +131,7 @@ def convert_doc(
         "max_retries": cfg.max_retries if max_retries is None else max_retries,
         "max_latex_chars": cfg.max_latex_chars,
         "max_pdf_model_chars": cfg.max_pdf_model_chars,
+        "max_document_model_chars": cfg.max_document_model_chars,
         "warnings": [],
         "content_flags": [],
         "issues": [],
