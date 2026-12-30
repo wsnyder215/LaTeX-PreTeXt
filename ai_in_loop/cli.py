@@ -1,6 +1,6 @@
-"""CLI for the LaTeX-to-PreTeXt converter workflow.
+"""CLI for the source-to-PreTeXt converter workflow.
 
-This module provides commands for converting LaTeX files to PreTeXt XML format.
+This module provides commands for converting supported source files to PreTeXt.
 
 Usage:
     python -m ai_in_loop.cli convert <input_file> [--extra-instructions "hints"] [--verbose]
@@ -10,7 +10,7 @@ Usage:
 Workflow:
     1. Input file is read and decoded (bytes or text)
     2. Routed to appropriate extractor (latex_extractor, pdf_extractor, etc.)
-    3. LaTeX extracted and normalized
+    3. Source content extracted and analyzed by a format-specific path
     4. Document structure analyzed
     5. Converted to PreTeXt XML via LLM
     6. Validated and routed based on content flags:
@@ -21,6 +21,7 @@ Workflow:
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 
@@ -36,17 +37,40 @@ console = Console()
 app = typer.Typer(help="LaTeX-to-PreTeXt Converter CLI")
 
 
+def _read_source(path: Path) -> bytes:
+    """Preserve binary formats until their extractor chooses how to decode."""
+    return path.read_bytes()
+
+
+def _model_label(cfg: Config) -> str:
+    if cfg.use_gemini and cfg.gemini_api_key:
+        return cfg.gemini_model
+    return "Demo mode (fixed sample XML)"
+
+
 @app.command()
 def convert(
     input_file: str = typer.Argument(
         ...,
-        help="Path to LaTeX file to convert (e.g., article.tex or /path/to/file.tex)",
+        help="Path to a supported source file (.tex or simple born-digital .pdf)",
     ),
     extra_instructions: Optional[str] = typer.Option(
         None,
         "--extra-instructions",
         "-x",
         help="Optional instructions for the converter (e.g., 'Preserve all custom commands')",
+    ),
+    output_dir: str = typer.Option(
+        "outputs",
+        "--output-dir",
+        "-o",
+        help="Directory where the XML or review report will be written",
+    ),
+    max_retries: Optional[int] = typer.Option(
+        None,
+        "--max-retries",
+        min=0,
+        help="Additional validation-repair attempts (defaults to configuration)",
     ),
     verbose: bool = typer.Option(
         False,
@@ -55,14 +79,15 @@ def convert(
         help="Show detailed progress information",
     ),
 ) -> None:
-    """Convert a LaTeX file to PreTeXt XML format.
+    """Convert a supported source file to PreTeXt XML format.
 
-    Reads the input LaTeX file, analyzes its structure, and converts it to 
-    PreTeXt XML. Output is saved to outputs/ folder.
+    Reads the source file, analyzes its structure, and converts it to PreTeXt
+    XML. Output is saved to the selected output directory.
 
     Exit codes:
-        0 - Success (XML or review file created)
-        1 - Error (file not found, conversion failed, etc.)
+        0 - Successful validated XML
+        1 - Input, extraction, or internal failure
+        2 - Review artifact created
 
     Examples:
         # Basic conversion
@@ -90,21 +115,17 @@ def convert(
         console.print(f"[red]Error: Path is not a file: {input_path}[/red]")
         raise typer.Exit(code=1)
 
+    if not (cfg.use_gemini and cfg.gemini_api_key):
+        console.print("[yellow]Demo mode produces fixed sample XML. Enable Gemini to convert your content.[/yellow]")
+
     if verbose:
         console.print(f"[dim]Converting: {input_path}[/dim]")
-        console.print(f"[dim]Using LLM: {'Gemini' if cfg.use_gemini else 'Mock'}[/dim]")
+        console.print(f"[dim]Using LLM: {_model_label(cfg)}[/dim]")
         if extra_instructions:
             console.print(f"[dim]Extra instructions: {extra_instructions}[/dim]")
 
-    # Read input file
     try:
-        with open(input_path, "rb") as f:
-            doc_bytes = f.read()
-        # Try to decode as UTF-8, fall back to latin-1
-        try:
-            doc_content = doc_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            doc_content = doc_bytes.decode("latin-1")
+        doc_content = _read_source(input_path)
     except Exception as e:
         console.print(f"[red]Error reading file: {e}[/red]")
         raise typer.Exit(code=1)
@@ -127,6 +148,8 @@ def convert(
                 extra_instructions=extra_instructions,
                 doc_name=str(input_path),
                 cfg=cfg,
+                output_dir=output_dir,
+                max_retries=max_retries,
             )
     except Exception as e:
         console.print(f"[red]Error during conversion: {e}[/red]")
@@ -145,12 +168,18 @@ def convert(
                 console.print(f"[yellow]  ... and {len(warnings) - 5} more[/yellow]")
 
     # Report output location
-    output_file = result.get("output")
-    if output_file:
+    output_file = result.get("output_path") or result.get("output")
+    status = result.get("status")
+    if status == "success" and output_file:
         console.print(f"[green]✓ Output saved to: {output_file}[/green]")
-    else:
-        console.print("[red]✗ Conversion did not produce output[/red]")
-        raise typer.Exit(code=1)
+        return
+    if status == "review_required" and output_file:
+        console.print(f"[yellow]! Manual review required: {output_file}[/yellow]")
+        raise typer.Exit(code=2)
+
+    reason = result.get("failure_reason") or "Conversion did not produce output"
+    console.print(f"[red]✗ {reason}[/red]")
+    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -166,6 +195,12 @@ def batch(
         "--output-dir",
         "-o",
         help="Directory to save converted XML files",
+    ),
+    max_retries: Optional[int] = typer.Option(
+        None,
+        "--max-retries",
+        min=0,
+        help="Additional validation-repair attempts per file",
     ),
     pattern: str = typer.Option(
         "*.tex",
@@ -212,14 +247,15 @@ def batch(
         raise typer.Exit(code=1)
 
     # Find files to process
-    files_to_process = sorted(input_path.glob(pattern))
+    files_to_process = sorted(path for path in input_path.glob(pattern) if path.is_file())
+    stem_counts = Counter(path.stem.casefold() for path in files_to_process)
 
     if not files_to_process:
         console.print(f"[yellow]No files found matching pattern '{pattern}' in {input_path}[/yellow]")
         raise typer.Exit(code=0)
 
     console.print(f"[dim]Found {len(files_to_process)} file(s) to process[/dim]")
-    console.print(f"[dim]Using LLM: {'Gemini' if cfg.use_gemini else 'Mock'}[/dim]")
+    console.print(f"[dim]Using LLM: {_model_label(cfg)}[/dim]")
 
     # Process each file
     success_count = 0
@@ -231,35 +267,36 @@ def batch(
         console.print(f"{file_status} Converting: {input_file.name}", end=" ")
 
         try:
-            # Read file
-            with open(input_file, "rb") as f:
-                doc_bytes = f.read()
-            try:
-                doc_content = doc_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                doc_content = doc_bytes.decode("latin-1")
+            doc_content = _read_source(input_file)
 
+            destination = Path(output_dir)
+            if stem_counts[input_file.stem.casefold()] > 1:
+                destination = destination / "by-source" / input_file.relative_to(input_path)
             # Run conversion
             result = convert_doc(
                 doc=doc_content,
                 extra_instructions=None,
                 doc_name=str(input_file),
                 cfg=cfg,
+                output_dir=str(destination),
+                max_retries=max_retries,
             )
 
-            output_file = result.get("output")
-            if output_file:
+            output_file = result.get("output_path") or result.get("output")
+            status = result.get("status")
+            if status == "success" and output_file:
                 console.print("[green]✓[/green]")
-                if "review" in output_file.lower():
-                    fallback_count += 1
-                    if verbose:
-                        console.print(f"  [yellow]→ Fallback: requires manual review[/yellow]")
-                else:
-                    success_count += 1
+                success_count += 1
+            elif status == "review_required" and output_file:
+                console.print("[yellow]![/yellow]")
+                fallback_count += 1
+                if verbose:
+                    console.print("  [yellow]→ Manual review required[/yellow]")
             else:
                 console.print("[red]✗[/red]")
                 if verbose:
-                    console.print(f"  [red]→ No output file produced[/red]")
+                    reason = result.get("failure_reason") or "No output file produced"
+                    console.print(f"  [red]→ {reason}[/red]")
                 error_count += 1
 
         except Exception as e:
@@ -277,6 +314,11 @@ def batch(
     if error_count > 0:
         console.print(f"[red]Failed: {error_count}[/red]")
     console.print("[dim]" + "=" * 60 + "[/dim]")
+
+    if error_count:
+        raise typer.Exit(code=1)
+    if fallback_count:
+        raise typer.Exit(code=2)
 
 
 @app.command()

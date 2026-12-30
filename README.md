@@ -10,17 +10,34 @@ The repository began as a paper-analyzer assignment template. Some internal
 cleanup and broader validation work remain, but the active application is now
 the document-to-PreTeXt converter described here.
 
+## What can I upload?
+
+| Source | Current support |
+|---|---|
+| LaTeX (`.tex`) | Converts a single source file. Detected chapter includes, external figures, and bibliography files produce a review report naming the dependencies. |
+| PDF (`.pdf`) | Converts simple, single-column PDFs with selectable text. Detected scans, columns, embedded images, and vector drawings go to review. Password-protected or unreadable files fail with a reason. |
+| Word (`.docx`), PowerPoint (`.pptx`), Jupyter (`.ipynb`) | The workflow recognizes these formats. Their extractors still need to be implemented. |
+| Older Word (`.doc`), PowerPoint (`.ppt`), other extensions | Unsupported. |
+
+After setup, run `python -m streamlit run app.py` to open the uploader.
+Configure Gemini to convert your own content. Offline demo mode produces fixed sample XML.
+Before sharing a conversion with students, compare its headings, reading order, math,
+and figure descriptions with the original.
+
 ## Features
 
 - Converts individual source files through a LangGraph workflow.
-- Routes LaTeX, PDF, DOCX, PPTX, and Jupyter notebook inputs to the appropriate
-  extraction path.
+- Supports single-file LaTeX and a narrow born-digital PDF path.
+- Rejects recognized but unimplemented DOCX, PPTX, and notebook inputs with an
+  explicit failed status.
 - Detects LaTeX document classes, packages, macros, sections, environments,
   references, and several potentially difficult constructs.
 - Uses Gemini for semantic conversion when configured.
 - Includes a deterministic mock model for offline workflow tests.
-- Performs basic XML validation after conversion.
-- Retries selected conversion issues once before requiring human review.
+- Validates generated XML in a dedicated workflow node.
+- Records structured issues and explicit `success`, `review_required`, or
+  `failed` outcomes.
+- Retries repairable validation issues within a configurable bound.
 - Writes successful conversions as `.xml` files.
 - Writes `.review.txt` reports when automatic conversion cannot be trusted.
 - Supports single-file and batch CLI commands.
@@ -33,18 +50,14 @@ START
   |
   v
 route_by_input
-  |-- LaTeX ----------------> latex_extractor
-  |-- PDF ------------------> pdf_extractor
-  `-- DOCX/PPTX/IPYNB ------> other_extractor
+  |-- LaTeX -> latex_extractor -> normalization -> structure_analyzer --|
+  |-- PDF -> pdf_extractor -> pdf_structure_analyzer -------------------|
+  `-- unsupported/unfinished formats -> failed --------------------------> END
+                                                                        v
+                                                               pretext_converter
                                 |
                                 v
-                           normalization
-                                |
-                                v
-                       structure_analyzer
-                                |
-                                v
-                       pretext_converter
+                         validate_pretext
                                 |
                                 v
                       route_by_validation
@@ -58,9 +71,11 @@ route_by_input
                         END
 ```
 
-The extractor routes converge on a shared normalization and conversion
-pipeline. Format-specific extraction details are still evolving and are not
-part of the public contract yet.
+LaTeX and PDF inputs use separate extraction and analysis paths, then converge
+at PreTeXt conversion and validation. PDF support is intentionally narrow:
+born-digital, single-column documents with embedded text and no images. Scans,
+detected multi-column layouts, vector drawings, and image-bearing PDFs produce
+a manual review report. Password-protected or unreadable PDFs fail at extraction.
 
 ### Main Components
 
@@ -68,9 +83,11 @@ part of the public contract yet.
 |---|---|
 | `route_by_input` | Select an extraction path from the filename and content |
 | Extractor nodes | Recover source content from the selected input format |
-| `normalization` | Build a source manifest containing document class, packages, and macros |
-| `structure_analyzer` | Identify sections, environments, references, and conversion risks |
+| `normalization` | Build a LaTeX manifest containing document class, packages, and macros |
+| `structure_analyzer` | Identify LaTeX sections, environments, references, and conversion risks |
+| `pdf_structure_analyzer` | Summarize page-aware blocks recovered from a simple PDF |
 | `pretext_converter` | Ask the configured model to generate PreTeXt XML |
+| `validate_pretext` | Normalize IDs and check XML, root/title structure, IDs, references, and obvious leftover LaTeX |
 | `route_by_validation` | Choose success, bounded retry, or manual review |
 | `output_builder` | Save a successful `.xml` conversion |
 | `human_flag` | Save a review report with warnings and source context |
@@ -141,6 +158,9 @@ deterministic mock model.
 | `GEMINI_TEMPERATURE` | `0.7` | Model generation temperature |
 | `GEMINI_THINKING_BUDGET` | `0` | Optional thinking budget for Gemini 2.5 models |
 | `GEMINI_THINKING_LEVEL` | `none` | Optional thinking level for Gemini 3+ models |
+| `MAX_LATEX_CHARS` | `15000` | Maximum LaTeX characters accepted by the current single-pass converter |
+| `MAX_PDF_MODEL_CHARS` | `60000` | Maximum serialized PDF model size accepted in one conversion |
+| `MAX_RETRIES` | `1` | Additional validation-driven repair attempts |
 
 Never commit `.env` or API keys.
 
@@ -150,6 +170,12 @@ Never commit `.env` or API keys.
 
 ```bash
 python -m ai_in_loop.cli convert inputs/basic_proof.tex
+```
+
+Convert a simple born-digital PDF:
+
+```bash
+python -m ai_in_loop.cli convert inputs/basic_proof.pdf
 ```
 
 Show workflow warnings and model information:
@@ -165,6 +191,14 @@ python -m ai_in_loop.cli convert inputs/basic_proof.tex \
   --extra-instructions "Preserve theorem numbering and labels"
 ```
 
+Choose an output directory and retry limit:
+
+```bash
+python -m ai_in_loop.cli convert inputs/basic_proof.tex \
+  --output-dir converted \
+  --max-retries 1
+```
+
 The default output location is `outputs/`. A successful conversion produces:
 
 ```text
@@ -176,6 +210,15 @@ If the workflow cannot safely complete the conversion, it produces:
 ```text
 outputs/basic_proof.review.txt
 ```
+
+Oversized inputs are not silently truncated. Until structural chunking is
+implemented, they produce a review report without calling the model.
+
+CLI exit codes are:
+
+- `0`: validated XML was written;
+- `1`: input, extraction, output, or internal failure;
+- `2`: a manual-review artifact was written.
 
 ### Batch Conversion
 
@@ -190,13 +233,29 @@ Use another input directory or file pattern:
 ```bash
 python -m ai_in_loop.cli batch \
   --input-dir path/to/documents \
+  --output-dir path/to/converted \
   --pattern "*.tex" \
   --verbose
 ```
 
 The batch summary distinguishes successful XML outputs, manual-review outputs,
 and failed files. The current batch default targets `.tex`; use `--pattern` to
-select another supported extension.
+select another supported extension. Within a batch, same-stem inputs receive
+separate directories under `by-source/` named for the relative source paths.
+
+### Streamlit Interface
+
+Launch the browser interface from the repository root:
+
+```bash
+streamlit run app.py
+```
+
+The app accepts one or more `.tex` or `.pdf` files. Every successful conversion
+has its own directory under `outputs/` so uploads with identical names stay
+separate. The latest batch keeps its XML downloads, review reports, and any file
+errors visible while you use the page. The interface uses the same `.env`
+model settings as the CLI.
 
 ### Visualize the Graph
 
@@ -210,8 +269,8 @@ rendering fails, the command writes a Mermaid `.mmd` file instead.
 ### Render Generated PreTeXt
 
 The `render/project.ptx` manifest and `scripts/render_pretext.py` helper provide
-HTML and PDF build targets for generated XML files. PreTeXt is installed in the
-project virtual environment.
+HTML and PDF build targets for generated XML files. Install the optional renderer
+with `python -m pip install -r render/requirements.txt` in the project virtual environment.
 
 ```bash
 source .venv/bin/activate
@@ -223,9 +282,8 @@ Build the default `outputs/basic_proof.xml` as HTML:
 python scripts/render_pretext.py outputs/basic_proof.xml
 ```
 
-The helper validates the XML and adds the outer `<pretext>` element required by
-the official build tool when a generated document begins directly with
-`<article>` or `<book>`. The entry page is written to
+New XML downloads include the outer `<pretext>` element. The helper also wraps
+older files that begin directly with `<article>` or `<book>`. The entry page is written to
 `render/build/html/index.html`.
 
 To serve the built HTML locally:
@@ -237,6 +295,22 @@ pretext view web --no-launch
 
 Open the URL printed by that command in VS Code's **Simple Browser**. Keep the
 LaTeX Workshop PDF preview in another editor group for side-by-side comparison.
+The command must remain running while the page is open.
+
+If PreTeXt reports that a server is already running but its URL does not load,
+restart it on a known port:
+
+```bash
+cd render
+pretext view web --no-launch --restart-server --port 8128
+```
+
+Then open `http://localhost:8128/` with the VS Code command
+**Simple Browser: Show**. If the virtual environment is not activated, run
+`../.venv/bin/pretext` from the `render/` directory. A stale entry in
+`~/.ptx/running_servers` can remain after an interrupted terminal session; only
+remove the entry after confirming that its recorded process is no longer
+running.
 
 To render a different generated file, pass its path:
 
@@ -255,18 +329,22 @@ quickest way to inspect generated PreTeXt.
 
 ## Validation and Routing
 
-After model conversion, the workflow parses the generated XML and checks that
-its root matches the inferred PreTeXt document type.
+After model conversion, `validate_pretext` parses the generated XML and records
+machine-readable issues separately from extraction and source-analysis
+findings. Current checks cover XML well-formedness with parser locations,
+expected root and title structure, duplicate IDs, unresolved local references,
+and obvious leftover LaTeX.
 
 Possible outcomes:
 
 - **Pass:** Save the generated XML.
-- **Retry:** Run one additional conversion attempt with the unresolved issues
-  included in the prompt.
+- **Retry:** Run another conversion attempt, within `MAX_RETRIES`, with
+  repairable validation issues included in the prompt.
 - **Fallback:** Generate a manual-review report.
 
 Examples of fallback conditions include malformed XML, unsupported nesting, or
-other issues that the current workflow does not consider safe to retry.
+oversized single-pass input. Review reports preserve the best generated XML
+candidate when one exists.
 
 Validation is currently a basic structural check. Full validation against the
 official PreTeXt schema and build tooling is planned.
@@ -280,7 +358,8 @@ python -m pytest -q
 ```
 
 The tests use the deterministic mock model and do not require network access or
-a Gemini key. The included smoke fixture is:
+a Gemini key. PDF fixtures are generated in memory so a clean checkout does not
+depend on ignored build artifacts. The included LaTeX smoke fixture is:
 
 ```text
 inputs/basic_proof.tex
@@ -309,14 +388,30 @@ TODO.md           Design considerations and development roadmap
 ## Current Scope
 
 - The simplest single-file LaTeX workflow is functional.
-- Multi-file LaTeX projects using `\input` or `\include` are detected but are
-  not yet expanded.
-- The converter currently sends a limited source sample to the model, so large
-  documents need a future chunking and assembly strategy.
+- Multi-file LaTeX projects using `\input` or `\include` are detected and
+  sent to review with the names of the dependencies.
+- Large documents need a future structural chunking and assembly strategy;
+  current size limits route them to review rather than silently dropping text.
 - XML validation does not yet guarantee full PreTeXt schema compliance.
 - Complex graphics, bibliographies, algorithms, custom environments, and some
   package-specific behavior may require review.
-- Generated files are written relative to the directory where the CLI is run.
+- Generated files default to `outputs/`; both single and batch conversion can
+  select another output directory.
+
+## Intermediate Representation Direction
+
+The current implementation intentionally uses cleaned LaTeX for `.tex` inputs
+and a page-aware document model for PDFs. This is a temporary, practical split.
+
+The intended users are educators and researchers converting existing
+publications and instructional material with minimal manual cleanup. Those
+sources may eventually include LaTeX projects, PDFs, word-processing files,
+slides, notebooks, figures, bibliographies, exercises, and other structured
+assets. The project has therefore not yet committed to cleaned LaTeX as the
+universal intermediate representation. A future decision should be based on
+representative source collections and fidelity requirements; a format-neutral
+document model remains a strong candidate, but is not required for the current
+single-file milestone.
 
 See [TODO.md](TODO.md) for the detailed architecture and feature roadmap.
 

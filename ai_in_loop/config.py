@@ -19,6 +19,9 @@ class Config:
     thinking_level: str | None  # For Gemini 3+: None, "low", "medium", "high"
     thinking_budget: int | None  # For Gemini 2.5: None or 0 = disabled, positive int = token budget
     api_email: str  # Email for API identification (Unpaywall, CrossRef polite pool)
+    max_latex_chars: int = 15000
+    max_pdf_model_chars: int = 60000
+    max_retries: int = 1
 
     @staticmethod
     def from_env() -> "Config":
@@ -32,6 +35,9 @@ class Config:
             GEMINI_THINKING_LEVEL: For Gemini 3+ models (default: "none")
             GEMINI_THINKING_BUDGET: For Gemini 2.5 models (default: 0)
             API_EMAIL: Email for API identification (Unpaywall, CrossRef)
+            MAX_LATEX_CHARS: Maximum LaTeX characters sent in one conversion
+            MAX_PDF_MODEL_CHARS: Maximum serialized PDF model size
+            MAX_RETRIES: Additional semantic repair attempts
         """
         use_gemini = os.getenv("USE_GEMINI", "0").strip() in {"1", "true", "TRUE", "yes", "YES"}
         gemini_api_key = os.getenv("GEMINI_API_KEY")
@@ -76,6 +82,25 @@ class Config:
         if not api_email:
             api_email = "student@example.edu"  # Default placeholder
 
+        def positive_int(name: str, default: int, *, allow_zero: bool = False) -> int:
+            raw = os.getenv(name, str(default)).strip()
+            try:
+                value = int(raw)
+            except ValueError:
+                print(
+                    f"Warning: {name} '{raw}' is not a valid integer, using {default}",
+                    file=sys.stderr,
+                )
+                return default
+            minimum = 0 if allow_zero else 1
+            if value < minimum:
+                print(
+                    f"Warning: {name} must be at least {minimum}, using {default}",
+                    file=sys.stderr,
+                )
+                return default
+            return value
+
         return Config(
             use_gemini=use_gemini,
             gemini_api_key=gemini_api_key,
@@ -84,4 +109,7 @@ class Config:
             thinking_level=thinking_level,
             thinking_budget=thinking_budget,
             api_email=api_email,
+            max_latex_chars=positive_int("MAX_LATEX_CHARS", 15000),
+            max_pdf_model_chars=positive_int("MAX_PDF_MODEL_CHARS", 60000),
+            max_retries=positive_int("MAX_RETRIES", 1, allow_zero=True),
         )

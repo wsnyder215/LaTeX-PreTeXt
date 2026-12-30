@@ -17,6 +17,7 @@ START
   -> normalization
   -> structure_analyzer
   -> pretext_converter
+  -> validate_pretext
   -> route_by_validation
        -> output_builder
        -> retry/repair
@@ -24,10 +25,9 @@ START
   -> END
 ```
 
-The current state and node names still contain some paper-analyzer terminology,
-but the active workflow is file based. PDF, DOCX, PPTX, and notebook routes are
-present as placeholders; only the LaTeX route is intended to be functional
-initially.
+The active workflow is file based. LaTeX and a narrow born-digital PDF path are
+functional. DOCX, PPTX, notebook, and unknown inputs now terminate with an
+explicit failed status until dedicated extractors are implemented.
 
 ## Baseline Prerequisites
 
@@ -48,22 +48,30 @@ These are baseline fixes rather than the main subject of the roadmap below.
 
 ### Choose the Intermediate Representation
 
-The graph currently assumes every extractor will populate `extracted_latex`.
-That works naturally for `.tex`, but is awkward for PDF, DOCX, PPTX, and
-notebook inputs.
+The current implementation intentionally uses cleaned `extracted_latex` for
+LaTeX and a page-aware `document_model` for PDF. This temporary hybrid avoids
+forcing reconstructed LaTeX onto sources that did not originate as LaTeX.
+
+The product goal is low-friction conversion of existing publications and
+educational materials for educators and researchers. Representative inputs may
+eventually include LaTeX projects, PDFs, word-processing documents, slides,
+notebooks, figures, bibliographies, exercises, and other structured assets.
+Choose the long-term representation only after testing those materials and
+defining the fidelity expected from a "successful" conversion.
 
 - [ ] Decide whether the canonical intermediate representation will be:
   - cleaned LaTeX;
   - a format-neutral document model; or
   - format-specific extracted content passed to specialized converters.
-- [ ] Prefer a format-neutral model if broad input support is a real goal.
+- [ ] Evaluate a format-neutral model against representative educational and
+  research materials before committing to it as the canonical representation.
   Possible fields include document metadata, ordered blocks, section nesting,
   paragraphs, math, lists, figures, tables, code, citations, labels, and source
   locations.
 - [ ] If cleaned LaTeX remains the canonical representation, document how each
   non-LaTeX extractor will reconstruct valid LaTeX and what information may be
   lost.
-- [ ] Separate raw input, normalized source, parsed structure, and generated XML
+- [x] Separate raw input, normalized source, parsed structure, and generated XML
   into clearly named state fields.
 
 A format-neutral model would allow the graph to converge after extraction:
@@ -78,16 +86,16 @@ input router
 
 ### Define Graph Responsibilities
 
-- [ ] Keep nodes focused on one responsibility: ingest, normalize, analyze,
+- [x] Keep nodes focused on one responsibility: ingest, normalize, analyze,
   convert, validate, repair, or write.
-- [ ] Keep routing functions deterministic and free of file writes or LLM calls.
-- [ ] Move XML validation out of `pretext_converter` into a dedicated node so
+- [x] Keep routing functions deterministic and free of file writes or LLM calls.
+- [x] Move XML validation out of `pretext_converter` into a dedicated node so
   conversion and validation results are independently testable.
 - [ ] Consider a dedicated `conversion_planner` node only if documents need
   chunking or specialized conversion strategies.
 - [ ] Consider a dedicated `repair_pretext` node instead of routing directly
   back to the original converter.
-- [ ] Make every terminal path produce an explicit status such as `success`,
+- [x] Make every terminal path produce an explicit status such as `success`,
   `review_required`, or `failed`.
 
 A possible mature graph is:
@@ -117,12 +125,12 @@ START
 
 - [ ] Replace broad `dict` fields with nested `TypedDict`, dataclass, or
   Pydantic models for manifests, structure maps, flags, and validation results.
-- [ ] Add an explicit workflow status and failure reason.
-- [ ] Add `input_path`, `input_format`, `output_dir`, and `output_path`.
+- [x] Add an explicit workflow status and failure reason.
+- [x] Add `input_path`, `input_format`, `output_dir`, and `output_path`.
 - [ ] Add `project_root` and a list of discovered source and asset files.
 - [ ] Add `retry_count`, `max_retries`, and a history of repair attempts.
 - [ ] Separate warnings, validation errors, conversion notes, and fatal errors.
-- [ ] Store structured issues with code, severity, message, source location,
+- [x] Store structured issues with code, severity, message, source location,
   node name, and whether the issue is retryable.
 - [ ] Track model/provider metadata, prompt version, token usage, and latency.
 - [ ] Define state reducers if parallel chunk conversion is introduced.
@@ -149,21 +157,21 @@ START
 
 ### File-Type Detection
 
-- [ ] Use extension and magic-byte detection together rather than treating all
+- [x] Use extension and magic-byte detection together rather than treating all
   unknown bytes as office documents.
-- [ ] Reject unsupported formats with a clear status before normalization.
+- [x] Reject unsupported formats with a clear status before normalization.
 - [ ] Distinguish DOCX, PPTX, XLSX, ZIP archives, and notebooks, which are all
   ZIP-based formats.
-- [ ] Preserve bytes until the selected extractor decides how to decode them.
+- [x] Preserve bytes until the selected extractor decides how to decode them.
 - [ ] Detect common text encodings rather than silently treating every failure
   as Latin-1.
 - [ ] Handle UTF-8 BOMs and normalize line endings.
 
 ### Additional Extractors
 
-- [ ] Implement PDF extraction with page boundaries and metadata.
+- [x] Implement initial PDF extraction with page boundaries and metadata.
 - [ ] Decide whether scanned PDFs require OCR and whether OCR is in scope.
-- [ ] Document that PDF conversion reconstructs structure and may be less
+- [x] Document that PDF conversion reconstructs structure and may be less
   faithful than source-based conversion.
 - [ ] Implement DOCX extraction for headings, paragraphs, equations, tables,
   lists, footnotes, links, and embedded media.
@@ -171,9 +179,9 @@ START
   equations, and reading order.
 - [ ] Implement notebook extraction for Markdown, code cells, outputs, math,
   images, and execution metadata.
-- [ ] Split `other_extractor` into format-specific nodes once those formats are
-  supported.
-- [ ] Add unsupported-format and extraction-failure terminal paths.
+- [ ] Add format-specific DOCX, PPTX, and notebook extractor nodes as those
+  formats become supported.
+- [x] Add unsupported-format and extraction-failure terminal paths.
 
 ## LaTeX Parsing and Normalization
 
@@ -241,7 +249,9 @@ START
 
 ### Large Documents
 
-- [ ] Replace silent character truncation with token-aware chunking.
+- [x] Remove silent character truncation and route oversized single-pass inputs
+  to review without calling the model.
+- [ ] Replace the temporary size-limit fallback with token-aware chunking.
 - [ ] Chunk on structural boundaries rather than fixed character counts.
 - [ ] Preserve parent section context, numbering, labels, and references across
   chunks.
@@ -287,49 +297,53 @@ START
 
 - [ ] Separate XML well-formedness, PreTeXt schema validation, semantic checks,
   and build validation into distinct results.
-- [ ] Use an XML parser that reports line and column information.
+- [x] Use an XML parser that reports line and column information.
 - [ ] Validate against the official PreTeXt schema or supported validation tool.
 - [ ] Optionally run the PreTeXt CLI/build process as the strongest integration
   check when it is installed.
-- [ ] Check root structure, required titles, valid elements/attributes, unique
-  IDs, valid cross-references, and asset existence.
-- [ ] Detect leftover LaTeX commands or markdown fences in generated XML.
+- [ ] Extend current root, title, ID, local-reference, and obvious-invalid-tag
+  checks to complete element/attribute and asset validation.
+- [x] Detect leftover LaTeX commands or markdown fences in generated XML.
 - [ ] Detect omitted content using source/output block accounting.
-- [ ] Store machine-readable validation issues in state.
-- [ ] Route based on severity and repairability, not package presence alone.
+- [x] Store machine-readable validation issues in state.
+- [x] Route validation retries based on severity and repairability rather than
+  package presence alone.
 - [ ] Limit repair attempts and record what changed between attempts.
 - [ ] Give the repair node only the invalid XML, relevant source region, and
   concrete validation messages.
-- [ ] Clear resolved retry flags and retain unresolved ones.
+- [x] Clear resolved validation flags and retain unresolved source findings.
 - [ ] Fall back to human review when repair makes no progress.
-- [ ] Preserve the best generated XML in the review package even if invalid.
+- [x] Preserve the best generated XML in the review package even if invalid.
 
 ## Output and Human Review
 
-- [ ] Honor the CLI `--output-dir` option throughout the graph.
-- [ ] Let single-file conversion accept an explicit output path or directory.
+- [x] Honor the CLI `--output-dir` option throughout the graph.
+- [x] Let single-file conversion accept an explicit output directory.
 - [ ] Avoid accidental overwrites, or add an explicit `--force` option.
-- [ ] Write files atomically so interrupted runs do not leave partial output.
+- [x] Write files atomically so interrupted runs do not leave partial output.
 - [ ] Decide whether the output is a bare XML file or a complete PreTeXt project.
 - [ ] Include copied assets, bibliography data, and a machine-readable report.
 - [ ] Format successful XML consistently without changing math or mixed content.
-- [ ] Give review reports issue codes, severity, source locations, suggested
-  actions, and links to relevant generated artifacts.
-- [ ] Avoid Unicode-only report markers if cross-platform plain-text output is
+- [x] Give review reports issue codes, severity, source locations, and suggested
+  actions.
+- [ ] Add links to relevant generated artifacts when review output becomes a
+  multi-file package.
+- [x] Avoid Unicode-only report markers if cross-platform plain-text output is
   important.
-- [ ] Return distinct CLI exit codes for success, review required, input error,
-  validation failure, and internal failure.
+- [x] Return distinct CLI exit codes for success, review required, and failure.
+- [ ] Further distinguish input, validation, and internal failures if callers
+  need more granular exit codes.
 - [ ] Add a `--dry-run` or `--analyze-only` mode that stops before LLM calls.
 - [ ] Add a command to validate an existing PreTeXt file independently.
 - [ ] Add a command to resume or repair a previous failed conversion.
 
 ## Retry, Failure, and Human-in-the-Loop Design
 
-- [ ] Define a maximum retry count in configuration and state.
+- [x] Define a maximum retry count in configuration and state.
 - [ ] Distinguish transient model/API failures from content-quality failures.
 - [ ] Retry network failures with backoff outside the graph's semantic repair
   loop.
-- [ ] Do not retry deterministic structural flags that conversion cannot change.
+- [x] Do not retry deterministic structural flags that conversion cannot change.
 - [ ] Allow a human to approve, edit, or reject the conversion plan before
   expensive conversion for complex projects.
 - [ ] Allow a human to provide targeted instructions after validation failure.
@@ -351,8 +365,8 @@ START
   those stages need different capabilities.
 - [ ] Validate environment variables at startup and report the effective config
   without exposing secrets.
-- [ ] Add configurable limits for input size, chunk size, retries, concurrency,
-  timeout, and output location.
+- [ ] Extend the current configurable LaTeX/PDF size limits, retries, and output
+  location with chunk size, concurrency, and timeout controls.
 - [ ] Record the model and prompt version in generated reports for
   reproducibility.
 
@@ -360,7 +374,7 @@ START
 
 ### Unit Tests
 
-- [ ] Test routing by extension, bytes, and unsupported input.
+- [x] Test routing by extension, bytes, and unsupported input.
 - [ ] Test decoding, comment removal, encoding normalization, and input
   discovery.
 - [ ] Test document class, package, macro, section, environment, label, and
@@ -368,15 +382,15 @@ START
 - [ ] Test every content flag and routing outcome.
 - [ ] Test XML extraction from raw responses, fenced blocks, leading prose, and
   malformed responses.
-- [ ] Test validation issue classification.
-- [ ] Test output naming, custom output directories, collision behavior, and
-  write failures.
+- [x] Test validation issue classification and clearing after repair.
+- [ ] Extend output naming and custom-directory tests with collision behavior
+  and write failures.
 - [ ] Test review-report contents.
 
 ### Graph and Integration Tests
 
-- [ ] Add a no-network happy-path test using the mock model.
-- [ ] Add malformed-output, bounded-retry, and fallback tests.
+- [x] Add a no-network happy-path test using the mock model.
+- [x] Add malformed-output, bounded-retry, and fallback tests.
 - [ ] Add a real-model smoke test that is skipped unless credentials are set.
 - [ ] Add fixtures for article, book, beamer, bibliography, math, theorem,
   figure, table, code, custom macro, and multi-file projects.
@@ -385,8 +399,8 @@ START
 - [ ] Run generated output through schema or PreTeXt build validation in CI when
   tooling is available.
 - [ ] Add CLI tests for `convert`, `batch`, and `visualize`.
-- [ ] Verify batch processing continues after one file fails.
-- [ ] Verify custom output directories are respected.
+- [x] Verify batch processing continues after one file fails.
+- [x] Verify custom output directories are respected.
 - [ ] Add regression tests for every production conversion bug.
 
 ### Quality Evaluation
@@ -425,10 +439,10 @@ START
 ## CLI and User Experience
 
 - [ ] Report detected format, document type, chosen route, and final status.
-- [ ] Show whether a real model or mock model is active.
-- [ ] Make review-required results visibly different from successful builds.
-- [ ] Add `--format`, `--model`, `--max-retries`, and `--output-dir` options only
-  when the graph honors them.
+- [x] Show whether a real model or mock model is active.
+- [x] Make review-required results visibly different from successful builds.
+- [x] Add graph-backed `--max-retries` and `--output-dir` options.
+- [ ] Add `--format` and `--model` only when the graph honors them.
 - [ ] Support stdin for simple text/LaTeX conversion if useful.
 - [ ] Support recursive batch discovery and stable relative output paths.
 - [ ] Produce a batch manifest with per-file status, warnings, and output path.
@@ -438,10 +452,10 @@ START
 
 ## Repository Cleanup and Documentation
 
-- [ ] Rewrite `README.md` for the LaTeX-to-PreTeXt project.
+- [x] Rewrite `README.md` for the LaTeX-to-PreTeXt project.
 - [ ] Consolidate or remove `CLI_GUIDE.md` and `CLI_SUMMARY.md` once the README
   contains accurate usage.
-- [ ] Rename `analyze_paper` and paper-oriented module docstrings.
+- [x] Rename active paper-oriented module docstrings.
 - [ ] Remove unused paper-analyzer nodes, tools, fixtures, imports, output
   formatters, API configuration, and dependencies.
 - [ ] Keep old template code in version control history rather than at the
@@ -449,24 +463,24 @@ START
 - [ ] Split `nodes.py` into focused modules when the active implementation is
   stable, for example `extractors.py`, `analysis.py`, `conversion.py`,
   `validation.py`, and `output.py`.
-- [ ] Add `.env.example` containing only relevant, non-secret settings.
-- [ ] Document supported inputs, known limitations, privacy behavior, and what
+- [x] Add `.env.example` containing only relevant, non-secret settings.
+- [x] Document supported inputs, known limitations, privacy behavior, and what
   "successful conversion" guarantees.
 - [ ] Document how to install and invoke PreTeXt validation/build tooling.
 - [ ] Add contribution guidance for new mappings, flags, fixtures, and nodes.
 
 ## Suggested Implementation Order
 
-### Phase 1: Reliable Single-File LaTeX Conversion
+### Phase 1: Reliable Single-File LaTeX Conversion (complete baseline)
 
-- Complete the baseline prerequisites.
-- Use one small `.tex` file and deterministic mock output.
-- Validate well-formed XML and write to a configurable output directory.
-- Add unit and end-to-end tests.
+- [x] Complete the baseline prerequisites.
+- [x] Use one small `.tex` file and deterministic mock output.
+- [x] Validate well-formed XML and write to a configurable output directory.
+- [x] Add unit and end-to-end tests.
 
 ### Phase 2: Trustworthy PreTeXt Output
 
-- Introduce a dedicated validation node.
+- [x] Introduce a dedicated validation node.
 - Validate against real PreTeXt rules/tooling.
 - Add bounded targeted repair and stronger review artifacts.
 - Add a representative LaTeX fixture corpus.

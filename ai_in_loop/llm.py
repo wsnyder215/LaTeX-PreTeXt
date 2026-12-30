@@ -42,21 +42,26 @@ class MockChatModel(BaseChatModel):
         return "extract metadata" in lower or "json" in lower and "title" in lower
 
     def _is_pretext_conversion_request(self, text: str) -> bool:
-        """Check whether the prompt requests LaTeX-to-PreTeXt conversion."""
+        """Check whether the prompt requests source-to-PreTeXt conversion."""
         lower = text.lower()
         return (
-            "latex-to-pretext conversion expert" in lower
+            (
+                "latex-to-pretext conversion expert" in lower
+                or "pdf-to-pretext conversion expert" in lower
+            )
             and "return the complete pretext xml document" in lower
         )
 
     def _mock_pretext_response(self, text: str) -> str:
         """Return a small, deterministic XML document for workflow tests."""
-        root_match = re.search(r"Root element should be <([a-zA-Z0-9_-]+)>", text)
+        root_match = re.search(r"<pretext> root containing one <(article|book|slideshow)>", text)
         root = root_match.group(1) if root_match else "article"
+        division = {"article": "section", "book": "chapter", "slideshow": "slide"}[root]
         return f'''<?xml version="1.0" encoding="UTF-8"?>
+<pretext>
 <{root}>
   <title>Mock PreTeXt Conversion</title>
-  <section>
+  <{division}>
     <title>A Simple Result</title>
     <p>This document was converted by the deterministic mock model.</p>
     <theorem xml:id="thm-sum-even">
@@ -67,8 +72,9 @@ class MockChatModel(BaseChatModel):
         <p>If a = 2m and b = 2n, then a + b = 2(m+n), so the sum is even.</p>
       </proof>
     </theorem>
-  </section>
-</{root}>'''
+  </{division}>
+</{root}>
+</pretext>'''
 
     def _generate(
         self,
@@ -193,7 +199,11 @@ def get_text(response) -> str:
     if isinstance(content, str):
         return content.strip()
     if isinstance(content, list):
-        return "\n".join(
-            b.get("text", "") for b in content if isinstance(b, dict)
-        ).strip()
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type", "text") == "text":
+                parts.append(block.get("text", ""))
+        return "\n".join(parts).strip()
     return ""

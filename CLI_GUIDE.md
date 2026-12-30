@@ -1,5 +1,7 @@
 # CLI Guide - LaTeX-to-PreTeXt Converter
 
+For current upload support, model settings, and exit codes, see the [project README](README.md).
+
 ## Overview
 
 The updated CLI has been completely refactored for file-based workflow. Instead of processing paper URLs from arXiv/DOI, it now:
@@ -258,7 +260,7 @@ START
 route_by_input [Detect file type]
   ├→ latex_extractor (for .tex files)
   ├→ pdf_extractor (for .pdf files)
-  └→ other_extractor (for .docx, .pptx, .ipynb)
+  └→ unsupported_input (for .docx, .pptx, .ipynb)
   ↓
 normalization [Extract packages, macros, doc class]
   ↓

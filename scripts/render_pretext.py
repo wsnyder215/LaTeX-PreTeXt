@@ -3,20 +3,37 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ai_in_loop.pretext_xml import normalize_xml_ids
+
+
 RENDER_DIR = REPO_ROOT / "render"
 PREVIEW_FILE = RENDER_DIR / "preview.ptx"
-PRETEXT = REPO_ROOT / ".venv" / "bin" / "pretext"
+
+
+def pretext_command() -> str | None:
+    for relative in ("bin/pretext", "Scripts/pretext.exe"):
+        local = REPO_ROOT / ".venv" / relative
+        if local.is_file():
+            return str(local)
+    return shutil.which("pretext")
 
 
 def build_preview(source: Path) -> None:
     xml = source.read_text(encoding="utf-8")
+    xml, id_replacements = normalize_xml_ids(xml)
+    for old_id, new_id in id_replacements.items():
+        print(f"Normalized invalid xml:id {old_id!r} to {new_id!r} for preview")
+
     root = ElementTree.fromstring(xml)
     root_name = root.tag.rsplit("}", 1)[-1]
 
@@ -60,8 +77,9 @@ def main() -> int:
     source = args.source.resolve()
     if not source.is_file():
         parser.error(f"file not found: {args.source}")
-    if not PRETEXT.is_file():
-        parser.error("PreTeXt is not installed in .venv")
+    executable = pretext_command()
+    if not executable:
+        parser.error("Install the renderer with python -m pip install -r render/requirements.txt")
 
     try:
         build_preview(source)
@@ -70,7 +88,7 @@ def main() -> int:
         return 1
 
     target = "web" if args.format == "html" else "print"
-    command = [str(PRETEXT), "build", target]
+    command = [executable, "build", target]
     if args.clean:
         command.append("--clean")
 

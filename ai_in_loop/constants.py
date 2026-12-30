@@ -12,19 +12,13 @@ _PRETEXT_DOC_TYPE_MAP = {
     "memoir":   "book",
 }
 
-_COMMENT_RE = re.compile(r"(?<!\\)%.*$", re.MULTILINE)
-
-# Common LaTeX encoding artifacts → unicode
-_ENCODING_MAP = {
-    r"\'e": "é", r"\`e": "è", r'\\"e': "ë", r"\^e": "ê",
-    r"\'a": "á", r"\`a": "à", r'\\"a': "ä", r"\^a": "â",
-    r"\'o": "ó", r"\`o": "ò", r'\\"o': "ö", r"\^o": "ô",
-    r"\'u": "ú", r"\`u": "ù", r'\\"u': "ü", r"\^u": "û",
-    r"\'i": "í", r"\`i": "ì", r'\\"i': "ï",
-    r"\~n": "ñ",  r"\~a": "ã",
-    r"---": "\u2014", r"--": "\u2013",  # em/en dashes
-    r"``": "\u201c", r"''": "\u201d",   # curly quotes
-}
+# Match literal regions and escaped characters before interpreting a percent sign.
+_LATEX_TOKEN = re.compile(
+    r"\\begin\{(?P<env>verbatim\*?|Verbatim|lstlisting|minted)\}.*?\\end\{(?P=env)\}"
+    r"|\\verb\*?(?P<delimiter>[^\w\s])[^\r\n]*?(?P=delimiter)"
+    r"|\\[%\\]|(?P<comment>%[^\r\n]*)",
+    re.DOTALL,
+)
 
 # Packages PreTeXt has no natural analog for
 _FLAGGED_PACKAGES = {
@@ -39,6 +33,8 @@ _FLAGGED_PACKAGES = {
 CONTENT_FLAGS = {
     # structure_analyzer
     "unresolved_ref",
+    "unresolved_include",
+    "external_asset",
     "unresolved_cite",
     "missing_caption",
     "unsupported_nesting",
@@ -50,6 +46,19 @@ CONTENT_FLAGS = {
     "missing_title",
     "invalid_pretext_element",
     "incomplete_conversion",
+    "pdf_requires_ocr",
+    "pdf_complex_layout",
+    "pdf_images_present",
+    "pdf_drawings_present",
+    "pdf_extraction_failed",
+    "pdf_document_too_large",
+    "input_too_large",
+    "unsupported_input_format",
+    "missing_pretext_output",
+    "duplicate_xml_id",
+    "unresolved_xref",
+    "leftover_latex",
+    "markdown_fence_detected",
     # normalization
     "deep_macro_nesting",
     # other
@@ -64,6 +73,14 @@ _FALLBACK_FLAGS = {
     "unsupported_nesting",
     "invalid_pretext_element",
     "algorithm_environment_detected",
+    "pdf_requires_ocr",
+    "pdf_complex_layout",
+    "pdf_images_present",
+    "pdf_drawings_present",
+    "pdf_extraction_failed",
+    "pdf_document_too_large",
+    "input_too_large",
+    "unsupported_input_format",
 }
 
 # Flags worth retrying (converter might do better with adjusted prompt)
@@ -71,9 +88,25 @@ _RETRY_FLAGS = {
     "unresolved_macro",
     "incomplete_conversion",
     "missing_title",
-     "code_listing_detected",
-    "bibliography_system_migration",
+    "missing_pretext_output",
+    "duplicate_xml_id",
+    "unresolved_xref",
+    "leftover_latex",
+    "markdown_fence_detected",
+}
 
+# Flags owned by the validation node. These are replaced on each attempt so a
+# successful repair can clear issues from the previous generated document.
+_VALIDATION_FLAGS = {
+    "malformed_xml",
+    "missing_title",
+    "invalid_pretext_element",
+    "incomplete_conversion",
+    "missing_pretext_output",
+    "duplicate_xml_id",
+    "unresolved_xref",
+    "leftover_latex",
+    "markdown_fence_detected",
 }
 
 _BAD_NESTING_PARENTS = {"figure", "table", "verbatim"}
